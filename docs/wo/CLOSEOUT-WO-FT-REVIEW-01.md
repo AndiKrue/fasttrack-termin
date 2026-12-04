@@ -46,3 +46,26 @@
 4. **/ask decision:** the options in `docs/wo/WO-FT-ASK-01.md` (A/B/C, test-bot token, retention).
 5. **WO-FT-REVIEW-01 § 6 items:** table whitelist, JDBC reuse, httpx retry, seed rows without phone, German UI.
 6. **Enable-thinking item:** HANDOFF-2 known issue 3 (`enable_thinking` through Nightshift) is still separate.
+
+## After the closeout (4 Dec 2026, still on `review`, not deployed)
+
+Checked on a loopback review build (`ft-review-test` on 127.0.0.1:8767), so the :8766 voice test container stayed as it was. 61 tests pass.
+
+| Commit | Change | Live check |
+|---|---|---|
+| `51a181b` | Recall keeps only memories of the planned specialty | Pankow: 2 other-specialty memories left out |
+| `ebe7a3d` | No AVG waiting times; rules return applies_to | Köpenick and Pankow: no AVG, each expected wait is one row |
+| `4e9d8c8` | Failed queries get one redraft and keep their SQL in the trace; inverted `FROM … SELECT` repaired; web query falls back to the question | Redraft seen live; the inverted SQL came from a live run |
+| `8e2dbd3` | Verifier keeps "ask the GP for the urgency code first", drops R1 used as if it applied | 3 runs: GP-first route kept each time, R1 never used without the code |
+| `a21d49e` | Answer step in web page, mini app and bot; caveat when web search fails | Stream: recall 14 s, answer 53 s, verify 57 s |
+| `fa176cb` | SQL guard allows only the three FastTrack tables (finding 11) | 12 of 12 live queries passed |
+| `7322ebb` | A run closes the Lightning connection it opened (finding 7: reuse measured at ~0.2 s, not worth it; the leak was the defect) | 4 routes, no close error |
+| `bc11a93` | One retry on 429/502/503/504 after Retry-After (finding 12) | Unit tests only |
+
+Still open:
+
+- Firecrawl answers `402 Payment Required` (account out of credits). Until it is topped up, answers carry the web-down caveat.
+- The /ask option in `WO-FT-ASK-01.md`.
+- H-MEM embedder quality.
+- Seed rows without phone (finding 9): left as is, because invented numbers in SAMPLE data could be dialled.
+- German UI (finding 10).
