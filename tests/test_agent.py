@@ -320,3 +320,34 @@ class RevisionTests(unittest.TestCase):
         llm, out = self.run_with({"keep": [0]})
         self.assertEqual(llm.answers, 1)
         self.assertNotIn("revise", [s["step"] for s in out["trace"]["steps"]])
+
+
+class RecallSpecialtyTests(unittest.TestCase):
+    """Recall is a weak hash match: a knee question must not get an ENT memory as an earlier finding."""
+
+    def test_other_specialty_memories_are_left_out(self):
+        class Memory:
+            name = "fake"
+
+            def recall(self, query, limit=5):
+                return [{"content": "ich wohne in friedrichshain, hno-termin wegen ohrenschmerzen -> offene sprechstunde"},
+                        {"content": "i live in koepenick, knee pain -> open consultation at sample practice orthopaedics koepenick"}]
+
+            def remember(self, record):
+                pass
+
+        seen = []
+
+        class Llm(FakeLLM):
+            def json(self, role, system, user, max_tokens=2048, think=None):
+                if role == "planner":
+                    return {**super().json(role, system, user), "specialty": "orthopaedics"}
+                if role == "answer":
+                    seen.append(user)
+                return super().json(role, system, user, max_tokens)
+
+        out = investigate("knee, Köpenick", Llm(), LocalSource(), Memory(), search=False)
+        recall = next(s for s in out["trace"]["steps"] if s["step"] == "recall")
+        self.assertEqual((recall["records"], recall["other_specialty"]), (1, 1))
+        self.assertIn("orthopaedics koepenick", seen[0])
+        self.assertNotIn("ohrenschmerzen", seen[0])

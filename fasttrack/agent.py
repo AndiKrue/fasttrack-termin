@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 import uuid
 
@@ -142,8 +143,9 @@ def investigate(question: str, llm, source=None, memory=None, search=None, on_st
     trace["web"] = getattr(search, "name", None)
 
     try:  # memory helps the answer but can never fail it
-        recalled = memory.recall(question)
-        _add(trace, notify, {"step": "recall", "records": len(recalled)})
+        found = memory.recall(question)
+        recalled = _same_specialty(found, specialty)
+        _add(trace, notify, {"step": "recall", "records": len(recalled), "other_specialty": len(found) - len(recalled)})
     except Exception as exc:
         recalled = []
         _add(trace, notify, {"step": "recall", "error": f"{type(exc).__name__}: {exc}"[:300]})
@@ -237,6 +239,28 @@ def _specialty(value) -> str | None:
     """The planner's specialty as it is written in the data, or None when it names none of them."""
     wanted = str(value or "").strip().lower()
     return next((s for s in SPECIALTIES if s.lower() == wanted), None)
+
+
+# How a stored memory names a specialty, in English or German (umlauts spelled out, as the H-MEM bridge
+# stores them). Recall is a weak hash match, so a knee question can bring back an ENT memory.
+SPECIALTY_WORDS = {
+    "cardiology": r"\b(?:cardio|kardio|herz)",
+    "dermatology": r"\b(?:dermat|hautarzt|haut)",
+    "ENT": r"\b(?:ent\b|hno|hals-nasen|ohren)",
+    "gynaecology": r"\b(?:gyn|frauenarzt)",
+    "neurology": r"\b(?:neuro)",
+    "ophthalmology": r"\b(?:ophthalm|augen)",
+    "orthopaedics": r"\b(?:orthop)",
+}
+
+
+def _same_specialty(records: list, specialty: str | None) -> list:
+    """Recalled memories that name the patient's specialty; all of them when it is unknown."""
+    pattern = SPECIALTY_WORDS.get(specialty or "")
+    if not pattern:
+        return records
+    text = lambda r: json.dumps(r, ensure_ascii=False).lower().replace("ä", "ae").replace("ö", "oe").replace("ü", "ue")
+    return [r for r in records if re.search(pattern, text(r))]
 
 
 def _for_specialty(question: str, specialty: str | None) -> str:
