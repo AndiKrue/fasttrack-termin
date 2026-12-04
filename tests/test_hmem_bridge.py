@@ -60,3 +60,19 @@ class GuardTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+@unittest.skipIf(bridge() is None, "H-MEM bridge needs Node and tsx (npm install in meterless/)")
+class RankingTest(unittest.TestCase):
+    """The live miss on :8766: a German knee question recalled the German ENT memory first, because
+    shared filler words ('ich wohne in ... und') outweighed the place and the complaint."""
+
+    def test_place_and_complaint_outrank_shared_filler_words(self):
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"FT_HMEM_DIR": d}):
+            store = bridge()
+            store.remember({"run_id": "ent", "question": "Ich wohne in Friedrichshain und brauche einen HNO-Termin wegen Ohrenschmerzen seit zwei Wochen",
+                            "route": "Offene Sprechstunde HNO", "why": "fünf Stunden pro Woche"})
+            store.remember({"run_id": "knee", "question": "I live in Köpenick, have knee pain for three weeks",
+                            "route": "Open consultation orthopaedics Köpenick", "why": "0 days in the sample data"})
+            found = store.recall("Ich wohne in Köpenick, habe Knieschmerzen und brauche einen Orthopäden")
+        self.assertEqual(found[0]["source"], "fasttrack:knee")
