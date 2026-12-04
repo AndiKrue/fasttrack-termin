@@ -146,6 +146,8 @@ pip install -r requirements.txt
 python -m fasttrack.telegram_bot --qr bot-qr.png
 ```
 
+The bot checks its public mini app URL every 10 minutes. After three failed checks in a row it logs `[watchdog] FastTrack mini app unreachable` and, when `FT_ALERT_CHAT_ID` is set, sends that chat one message; it reports recovery the same way. When the quick tunnel comes back under a new hostname, the bot moves the menu button to it without a restart.
+
 Scan the generated QR to open [t.me/FastTrackTerminBot](https://t.me/FastTrackTerminBot) for the configured bot. The helper obtains the username from Telegram rather than hard-coding it. The `.env` loader prints no values; Telegram errors redact the bot token.
 
 ### Manual setup: prerequisites and configuration

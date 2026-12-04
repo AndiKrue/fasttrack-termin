@@ -118,3 +118,68 @@ class GermanBotTests(unittest.TestCase):
         texts = [p.get("text", "") for _, p in self.client.calls]
         self.assertIn("Working on your question", texts[0])
         self.assertTrue(any("Expected: about 0 days" in t for t in texts))
+
+
+class WatchdogTests(unittest.TestCase):
+    """The quick tunnel died silently for 17 days; the watchdog warns once, says when it is back,
+    and points the menu button at a new hostname without a bot restart."""
+
+    def make(self, chat="42"):
+        from fasttrack.telegram_bot import Watchdog
+
+        self.client = FakeClient()
+        self.url = "https://old.trycloudflare.com/miniapp"
+        self.status = 200
+
+        def get(url, timeout=15):
+            if self.status is None:
+                raise ConnectionError("tunnel gone")
+            return FakeResponse({}, self.status)
+
+        dog = Watchdog(Telegram(TOKEN, self.client), chat=chat, url_fn=lambda: self.url, get=get)
+        dog.announced = self.url
+        return dog
+
+    def sent(self):
+        return [p["text"] for m, p in self.client.calls if m == "sendMessage"]
+
+    def test_three_failures_warn_once_and_recovery_is_reported(self):
+        dog = self.make()
+        self.status = None
+        with redirect_stdout(io.StringIO()):
+            for _ in range(5):
+                dog.check()
+            self.assertEqual(len(self.sent()), 1)
+            self.assertIn("unreachable (3 checks in a row)", self.sent()[0])
+            self.status = 200
+            dog.check()
+        self.assertIn("reachable again", self.sent()[-1])
+        self.assertEqual(len(self.sent()), 2)
+
+    def test_two_failures_stay_quiet(self):
+        dog = self.make()
+        self.status = 502
+        with redirect_stdout(io.StringIO()):
+            dog.check()
+            dog.check()
+            self.status = 200
+            dog.check()
+        self.assertEqual(self.sent(), [])
+
+    def test_new_hostname_moves_the_menu_button(self):
+        dog = self.make()
+        self.url = "https://new.trycloudflare.com/miniapp"
+        with redirect_stdout(io.StringIO()):
+            dog.check()
+        menus = [p for m, p in self.client.calls if m == "setChatMenuButton"]
+        self.assertEqual(menus[0]["menu_button"]["web_app"]["url"], "https://new.trycloudflare.com/miniapp")
+
+    def test_without_alert_chat_it_only_logs(self):
+        dog = self.make(chat=None)
+        self.status = None
+        out = io.StringIO()
+        with redirect_stdout(out):
+            for _ in range(3):
+                dog.check()
+        self.assertEqual(self.sent(), [])
+        self.assertIn("[watchdog] FastTrack mini app unreachable", out.getvalue())
