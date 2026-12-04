@@ -20,13 +20,13 @@ Never `git pull` one of these branches from another; each pulls its own `origin/
 
 - `fasttrack-termin-app-1` (127.0.0.1:8765), `fasttrack-termin-bot-1` (@FastTrackTerminBot), `fasttrack-termin-tunnel-1` (quick tunnel; the bot logs the current mini app URL as `[telegram] mini app: ...`).
 - App and bot run `7ee9a0f` (rebuilt 4 Dec). Checked on 127.0.0.1:8765: English and German questions, answers in the question's language, no other-specialty rows.
-- **The public quick tunnel has been dead since 17 Nov 2026 14:03 UTC** (`cloudflared`: "Unauthorized: Tunnel not found", retrying ever since), so the mini app URL the bot announces does not load. Fix: `docker compose restart tunnel`, then `docker compose restart bot` (it sets the menu button to the new URL at start). A quick tunnel gets a new URL each time; a named Cloudflare tunnel would keep one.
+- The public quick tunnel was dead from 17 Nov 2026 14:03 UTC (`cloudflared`: "Unauthorized: Tunnel not found") until 4 Dec, when it was restarted on the owner's go; the bot was restarted and set the menu button to the new URL (in the bot log as `[telegram] mini app: ...`). Checked: a full German question in the mini app through that URL. If it dies again: `docker compose restart tunnel`, then `docker compose restart bot`. A quick tunnel gets a new URL each time; a named Cloudflare tunnel would keep one.
 - Test containers: `ft-voice-test` (voice image with the specialty fix, 127.0.0.1:8766, `runs-voice/`) runs; `ft-bot-test` and `ft-tunnel-test` are gone, so the voice phone test needs a test tunnel and the test bot started again.
 - Review builds were tested as `ft-review-test` on **127.0.0.1:8767** (image `fasttrack-termin-review`, memory in `runs-review/`), removed after each check. Command: see "Test a review build" below.
 
 ## Decisions waiting for the owner
 
-1. **Tunnel restart** (see above): the permission check refused it on 4 Dec, so it needs the owner or an explicit go.
+1. **A fixed public URL:** a named Cloudflare tunnel (needs the owner's Cloudflare account) instead of the quick tunnel, which changes its URL on every restart and was silently dead for 17 days.
 2. **Firecrawl:** the API answers `402 Payment Required` (out of credits). Every answer then carries the "web search was unavailable" caveat and names no real practices.
 3. **/ask protection:** option A, B or C in `docs/wo/WO-FT-ASK-01.md`; the code is in `review` and off by default (`FT_ASK_AUTH`).
 4. **Retention of stored questions:** proposal in the same document (30 days); not implemented.
