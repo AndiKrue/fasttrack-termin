@@ -162,13 +162,13 @@ class ParallelTests(unittest.TestCase):
         class Slow(FakeLLM):
             def json(self, role, system, user, max_tokens=2048, think=None):
                 if role == "sql":
-                    time.sleep(0.3)
+                    time.sleep(1.0)
                 return super().json(role, system, user, max_tokens)
 
         with tempfile.TemporaryDirectory() as d:
             started = time.monotonic()
             investigate("knee, Köpenick", Slow(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
-            self.assertLess(time.monotonic() - started, 0.55)  # two 0.3 s drafts overlap
+            self.assertLess(time.monotonic() - started, 1.8)  # two 1 s drafts overlap; one after the other takes 2 s
 
 
 class SpecialtyTests(unittest.TestCase):
