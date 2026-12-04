@@ -19,25 +19,64 @@ from urllib.parse import quote
 
 import httpx
 
-from .agent import investigate
+from .agent import _language, investigate
 from .env import load_env
 
 LIMIT = 4000  # Telegram allows 4096 characters per message; leave room for markup
-WELCOME = (
-    "<b>FastTrack Termin</b>\n"
-    "Tell me which specialist you need, where you live in Berlin and whether you have a referral. "
-    "I find the fastest route to an appointment and show the reason and the evidence for each step.\n\n"
-    "Practices and waiting times in the demo database are SAMPLE data; web results link their source.\n"
-    "Not medical advice. In an emergency call 112."
-)
-STEPS = [
-    ("plan", "Planning (Nemotron)"),
-    ("query", "Querying Zetaris"),
-    ("web", "Web search (Firecrawl)"),
-    ("recall", "Memory (H-MEM)"),
-    ("answer", "Writing routes (Nemotron Ultra)"),
-    ("verify", "Verifying"),
-]
+# Bot texts in English and German. /start and short replies follow the user's Telegram language;
+# the checklist and the routes follow the language of the question, like the answer itself.
+TEXT = {
+    "en": {
+        "welcome": (
+            "<b>FastTrack Termin</b>\n"
+            "Tell me which specialist you need, where you live in Berlin and whether you have a referral. "
+            "I find the fastest route to an appointment and show the reason and the evidence for each step.\n\n"
+            "Practices and waiting times in the demo database are SAMPLE data; web results link their source.\n"
+            "Not medical advice. In an emergency call 112."
+        ),
+        "open_app": "Open FastTrack app",
+        "busy": "Still working on your last question, one moment.",
+        "failed": "Sorry, that failed. Please try again.",
+        "working": "Working on your question",
+        "steps": ["Planning (Nemotron)", "Querying Zetaris", "Web search (Firecrawl)", "Memory (H-MEM)", "Writing routes (Nemotron Ultra)", "Verifying"],
+        "skipped": "skipped", "questions": "{n} questions", "queries": "{n} queries, {rows} rows", "practices": "{n} practices",
+        "records": "{n} records", "drafted": "{n} routes drafted", "verified": "kept {kept}, dropped {dropped}",
+        "expected": "Expected: about {d} days", "why": "Why: ", "phone": "Phone: ", "route": "Route: ", "source": "Source: ",
+        "note": "Note: ", "none": "No route could be backed by evidence this time. Try naming the specialty and your district.",
+        "footer": "Not medical advice. In an emergency call 112.",
+    },
+    "de": {
+        "welcome": (
+            "<b>FastTrack Termin</b>\n"
+            "Schreiben Sie mir, welchen Facharzt Sie brauchen, wo Sie in Berlin wohnen und ob Sie eine Überweisung haben. "
+            "Ich finde den schnellsten Weg zu einem Termin und zeige zu jedem Schritt die Begründung und die Belege.\n\n"
+            "Praxen und Wartezeiten in der Demo-Datenbank sind BEISPIELDATEN (SAMPLE); Web-Ergebnisse verlinken ihre Quelle.\n"
+            "Keine medizinische Beratung. Im Notfall 112 anrufen."
+        ),
+        "open_app": "FastTrack-App öffnen",
+        "busy": "Ich arbeite noch an Ihrer letzten Frage, einen Moment bitte.",
+        "failed": "Das hat leider nicht geklappt. Bitte noch einmal versuchen.",
+        "working": "Ich arbeite an Ihrer Frage",
+        "steps": ["Planung (Nemotron)", "Abfrage bei Zetaris", "Websuche (Firecrawl)", "Gedächtnis (H-MEM)", "Wege schreiben (Nemotron Ultra)", "Prüfung"],
+        "skipped": "übersprungen", "questions": "{n} Fragen", "queries": "{n} Abfragen, {rows} Zeilen", "practices": "{n} Praxen",
+        "records": "{n} Einträge", "drafted": "{n} Wege entworfen", "verified": "{kept} behalten, {dropped} entfernt",
+        "expected": "Erwartet: etwa {d} Tage", "why": "Warum: ", "phone": "Telefon: ", "route": "Route: ", "source": "Quelle: ",
+        "note": "Hinweis: ", "none": "Diesmal ließ sich kein Weg mit Belegen stützen. Nennen Sie am besten Fachrichtung und Bezirk.",
+        "footer": "Keine medizinische Beratung. Im Notfall 112 anrufen.",
+    },
+}
+STEP_KEYS = ["plan", "query", "web", "recall", "answer", "verify"]
+WELCOME = TEXT["en"]["welcome"]
+STEPS = list(zip(STEP_KEYS, TEXT["en"]["steps"]))
+
+
+def user_lang(msg: dict) -> str:
+    """German when Telegram says the user's app is set to German, else English."""
+    return "de" if str((msg.get("from") or {}).get("language_code") or "").lower().startswith("de") else "en"
+
+
+def question_lang(question: str) -> str:
+    return "de" if _language(question) == "German" else "en"
 
 
 class Telegram:
@@ -67,62 +106,64 @@ class Telegram:
         raise RuntimeError(f"{method}: gave up after retries")
 
 
-def checklist(done: dict) -> str:
-    lines = ["<b>Working on your question</b>"]
-    for key, label in STEPS:
+def checklist(done: dict, lang: str = "en") -> str:
+    t = TEXT[lang]
+    lines = [f"<b>{t['working']}</b>"]
+    for key, label in zip(STEP_KEYS, t["steps"]):
         info = done.get(key)
         mark = "✅" if info is not None else "⏳"
         lines.append(f"{mark} {html.escape(label)}{' — ' + html.escape(info) if info else ''}")
     return "\n".join(lines)
 
 
-def describe(step: dict) -> str:
-    kind = step.get("step")
+def describe(step: dict, lang: str = "en") -> str:
+    t, kind = TEXT[lang], step.get("step")
     if step.get("error"):
-        return "skipped"
+        return t["skipped"]
     if kind == "plan":
-        return f"{len(step.get('questions', []))} questions"
+        return t["questions"].format(n=len(step.get("questions", [])))
     if kind == "query":
         q = step.get("queries", [])
-        return f"{len(q)} queries, {sum(len(x.get('evidence', [])) for x in q)} rows"
+        return t["queries"].format(n=len(q), rows=sum(len(x.get("evidence", [])) for x in q))
     if kind == "web":
-        return f"{step.get('practices', 0)} practices"
+        return t["practices"].format(n=step.get("practices", 0))
     if kind == "recall":
-        return f"{step.get('records', 0)} records"
+        return t["records"].format(n=step.get("records", 0))
     if kind == "answer":
-        return f"{step.get('routes', 0)} routes drafted"
+        return t["drafted"].format(n=step.get("routes", 0))
     if kind == "verify":
-        return f"kept {step.get('kept', 0)}, dropped {step.get('dropped', 0)}"
+        return t["verified"].format(kept=step.get("kept", 0), dropped=step.get("dropped", 0))
     return ""
 
 
-def render(result: dict) -> list[str]:
-    """Routes as HTML-escaped messages, each under the Telegram size limit."""
+def render(result: dict, lang: str | None = None) -> list[str]:
+    """Routes as HTML-escaped messages, each under the Telegram size limit, in the answer's language."""
     e = html.escape
+    t = TEXT[lang or ("de" if result.get("language") == "German" else "en")]
     blocks = []
     for i, r in enumerate(result.get("routes", []), 1):
         lines = [f"<b>{i}. {e(str(r.get('route', '')))}</b>"]
         if r.get("expected_days") is not None:
-            lines.append(f"Expected: about {e(str(r['expected_days']))} days")
-        lines.append(f"Why: {e(str(r.get('why', '')))}")
+            lines.append(t["expected"].format(d=e(str(r["expected_days"]))))
+        lines.append(t["why"] + e(str(r.get("why", ""))))
         for eid in r.get("evidence", []):
             ev = result.get("evidence", {}).get(eid) or {}
             row = ev.get("row") or {}
             name = row.get("name")
             line = f"• {e(eid)}" + (f" {e(str(name))}" if name else "")
             if row.get("phone"):
-                line += f"\n  Phone: {e(str(row['phone']))}"
+                line += f"\n  {t['phone']}{e(str(row['phone']))}"
             if row.get("address"):
-                line += f"\n  Route: https://www.openstreetmap.org/directions?to={quote(str(row['address']))}"
+                line += f"\n  {t['route']}https://www.openstreetmap.org/directions?to={quote(str(row['address']))}"
             if ev.get("url"):
-                line += f"\n  Source: {e(str(ev['url']))}"
+                line += f"\n  {t['source']}{e(str(ev['url']))}"
             lines.append(line)
         blocks.append("\n".join(lines))
     for c in result.get("caveats", []):
-        blocks.append(f"<i>Note: {e(str(c))}</i>")
+        blocks.append(f"<i>{t['note']}{e(str(c))}</i>")
     if not result.get("routes"):
-        blocks.insert(0, "No route could be backed by evidence this time. Try naming the specialty and your district.")
-    blocks.append("Not medical advice. In an emergency call 112.")
+        blocks.insert(0, t["none"])
+    blocks.append(t["footer"])
     messages, current = [], ""
     for b in blocks:
         while len(b) > LIMIT:  # one oversized block: hard split
@@ -148,31 +189,33 @@ class Bot:
         text, chat = msg.get("text"), (msg.get("chat") or {}).get("id")
         if not text or chat is None:
             return None
+        lang = user_lang(msg)
         if text.startswith("/start"):
-            params = {"chat_id": chat, "text": WELCOME, "parse_mode": "HTML"}
+            params = {"chat_id": chat, "text": TEXT[lang]["welcome"], "parse_mode": "HTML"}
             url = miniapp_url()
             if url:
-                params["reply_markup"] = {"inline_keyboard": [[{"text": "Open FastTrack app", "web_app": {"url": url}}]]}
+                params["reply_markup"] = {"inline_keyboard": [[{"text": TEXT[lang]["open_app"], "web_app": {"url": url}}]]}
             self.tg.call("sendMessage", **params)
             return None
         with self.lock:
             if chat in self.busy:
-                self.tg.call("sendMessage", chat_id=chat, text="Still working on your last question, one moment.")
+                self.tg.call("sendMessage", chat_id=chat, text=TEXT[lang]["busy"])
                 return None
             self.busy.add(chat)
-        worker = threading.Thread(target=self.answer, args=(chat, text[:2000]), daemon=True)
+        worker = threading.Thread(target=self.answer, args=(chat, text[:2000], lang), daemon=True)
         worker.start()
         return worker
 
-    def answer(self, chat: int, question: str) -> None:
+    def answer(self, chat: int, question: str, lang: str = "en") -> None:
         done: dict = {}
+        qlang = question_lang(question)  # the checklist and the routes follow the question, like the answer
         try:
-            status = self.tg.call("sendMessage", chat_id=chat, text=checklist(done), parse_mode="HTML")
+            status = self.tg.call("sendMessage", chat_id=chat, text=checklist(done, qlang), parse_mode="HTML")
             mid = status["message_id"]
 
             def on_step(step: dict) -> None:
-                done[step.get("step")] = describe(step)
-                self.tg.call("editMessageText", chat_id=chat, message_id=mid, text=checklist(done), parse_mode="HTML")
+                done[step.get("step")] = describe(step, qlang)
+                self.tg.call("editMessageText", chat_id=chat, message_id=mid, text=checklist(done, qlang), parse_mode="HTML")
 
             result = self.ask(question, self.llm, on_step=on_step)
             for text in render(result):
@@ -180,7 +223,7 @@ class Bot:
         except Exception as exc:
             print(f"[telegram] question failed: {self.tg.redact(exc)}", flush=True)
             try:
-                self.tg.call("sendMessage", chat_id=chat, text="Sorry, that failed. Please try again.")
+                self.tg.call("sendMessage", chat_id=chat, text=TEXT[lang]["failed"])
             except Exception:
                 pass
         finally:
