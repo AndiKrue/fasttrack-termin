@@ -484,3 +484,36 @@ class SourceCloseTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             investigate("knee, Köpenick", FakeLLM(), source, LocalStore(Path(d) / "m.jsonl"), search=False)
         self.assertEqual(source.query("SELECT count(*) AS n FROM FT_RULES.rules")[0]["n"], 7)
+
+
+class LanguageTests(unittest.TestCase):
+    def test_answer_language_follows_the_question(self):
+        from fasttrack.agent import _language
+
+        self.assertEqual(_language("Ich wohne in Köpenick und habe Knieschmerzen. Wie bekomme ich einen Termin?"), "German")
+        self.assertEqual(_language("I live in Köpenick and my Überweisung has no urgency code. How fast can I get in?"), "English")
+        self.assertEqual(_language("Pankow cardiology, referral without urgency code"), "English")
+
+    def test_the_answer_request_names_the_language(self):
+        seen = []
+
+        class Llm(FakeLLM):
+            def json(self, role, system, user, max_tokens=2048, think=None):
+                if role == "answer":
+                    seen.append(user)
+                return super().json(role, system, user, max_tokens)
+
+        with tempfile.TemporaryDirectory() as d:
+            investigate("Ich habe Knieschmerzen und wohne in Köpenick", Llm(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        self.assertIn("Answer language: German", seen[0])
+
+    def test_web_down_caveat_follows_the_language(self):
+        class Down:
+            name = "firecrawl-search"
+
+            def search(self, q, limit=5):
+                raise RuntimeError("402 Payment Required")
+
+        with tempfile.TemporaryDirectory() as d:
+            out = investigate("Ich wohne in Köpenick und habe Knieschmerzen", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=Down())
+        self.assertIn("Die Websuche war", out["caveats"][-1])

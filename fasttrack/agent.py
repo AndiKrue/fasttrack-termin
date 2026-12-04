@@ -75,6 +75,8 @@ ANSWER = (
     "referrals when the patient has no urgency code; say instead what would make it apply (for example asking the GP). "
     "An expected_days value must be one practice's waiting time on one channel, never an average. "
     "Never give medical advice; in an emergency point to 112. "
+    "Write route, why and caveats in the answer language given with the question, "
+    "in plain words a patient understands; keep evidence ids, practice names and legal references unchanged. "
     'Return {"routes": [{"route": "...", "expected_days": number or null, '
     '"why": "...", "evidence": ["E1", ...]}], "caveats": ["..."]}.'
 )
@@ -181,7 +183,7 @@ def _run(question: str, llm, source, memory, search, on_step) -> dict:
 
     rows_text = json.dumps({k: v["row"] for k, v in evidence.items()}, ensure_ascii=False)
     prior = json.dumps(recalled, ensure_ascii=False)
-    ask = f"Patient question: {question}\nEvidence rows: {rows_text}\nEarlier verified findings: {prior}"
+    ask = f"Patient question: {question}\nAnswer language: {_language(question)}\nEvidence rows: {rows_text}\nEarlier verified findings: {prior}"
     draft = llm.json("answer", ANSWER, ask, max_tokens=8192)
     # the slowest step (Ultra, up to 90 s): its own row, so the clients do not show "verify" as stuck
     _add(trace, notify, {"step": "answer", "routes": len([r for r in draft.get("routes", []) if isinstance(r, dict)])})
@@ -208,7 +210,7 @@ def _run(question: str, llm, source, memory, search, on_step) -> dict:
     return {
         "run_id": run_id,
         "routes": kept,
-        "caveats": [c for c in draft.get("caveats", []) if isinstance(c, str)] + ([WEB_DOWN] if _web_failed(trace) else []),
+        "caveats": [c for c in draft.get("caveats", []) if isinstance(c, str)] + ([WEB_DOWN[_language(question)]] if _web_failed(trace) else []),
         "dropped": dropped,
         "verifier_notes": notes,
         "evidence": {e: evidence[e] for r in kept for e in r["evidence"]},
@@ -256,14 +258,25 @@ def _verify(llm, draft: dict, evidence: dict, specialty: str | None, source):
     return routes, kept, dropped, notes
 
 
-WEB_DOWN = (
-    "Web search was unavailable for this answer, so it names no real practices: practices and waiting "
-    "times come only from the SAMPLE database. Check with 116117 or the practices directly."
-)
+WEB_DOWN = {
+    "English": "Web search was unavailable for this answer, so it names no real practices: practices and waiting "
+    "times come only from the SAMPLE database. Check with 116117 or the practices directly.",
+    "German": "Die Websuche war für diese Antwort nicht verfügbar, daher nennt sie keine echten Praxen: Praxen und "
+    "Wartezeiten stammen nur aus der Beispiel-Datenbank (SAMPLE). Bitte bei 116117 oder direkt bei den Praxen nachfragen.",
+}
 
 
 def _web_failed(trace: dict) -> bool:
     return any(s["step"] == "web" and s.get("error") for s in trace["steps"])
+
+
+# Common German function words, not umlauts: an English question names Köpenick or an Überweisung too.
+_GERMAN = re.compile(r"\b(?:ich|und|nicht|habe|wie|bekomme|termin|beim|bei|mit|seit|wohne|einen|eine|der|die|das|kann)\b", re.IGNORECASE)
+
+
+def _language(question: str) -> str:
+    """German or English, from the question itself (the rows and memories are mixed)."""
+    return "German" if len(_GERMAN.findall(question)) >= 2 else "English"
 
 
 def _cite(evidence: dict, sql: str, rows: list[dict]) -> list[str]:
