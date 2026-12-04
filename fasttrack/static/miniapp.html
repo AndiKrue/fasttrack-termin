@@ -48,8 +48,8 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--link);outline-offse
 </head>
 <body>
 <h1>FastTrack Termin</h1>
-<p class="muted">Fastest route to a specialist appointment in Berlin for statutory-insurance patients, with the reason and the evidence for each step.</p>
-<label for="q" class="muted">Your situation</label>
+<p class="muted" id="intro">Fastest route to a specialist appointment in Berlin for statutory-insurance patients, with the reason and the evidence for each step.</p>
+<label for="q" class="muted" id="qlabel">Your situation</label>
 <textarea id="q">I live in Köpenick, have knee pain for three weeks and a referral from my GP without urgency code. How do I get an orthopaedics appointment fastest?</textarea>
 <div class="row" id="microw"></div>
 <div class="chips" id="chips"></div>
@@ -58,7 +58,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--link);outline-offse
 <!-- Acute or unsure: fixed text for every question, never decided by a model.
      KV Berlin on-call practices, source: kvberlin.de -> Patientenservice 116117 -> KV-Notdienstpraxen (checked 2026-10-27):
      https://www.kvberlin.de/fuer-patienten/aerztlicher-bereitschaftsdienst-116117/kv-notdienstpraxen -->
-<section class="card acute" aria-label="Acute or unsure?">
+<section class="card acute" id="acute" aria-label="Acute or unsure?">
 <h2>Acute or unsure?</h2>
 <ul>
 <li>Life-threatening: <a href="tel:112">call 112</a></li>
@@ -69,7 +69,7 @@ button:focus-visible,a:focus-visible{outline:3px solid var(--link);outline-offse
 </section>
 <div id="out" aria-live="polite"></div>
 <footer class="muted">
-<p>Practices and waiting times in the demo database are SAMPLE data; web results link their source. Not medical advice. In an emergency call 112.</p>
+<p id="foot">Practices and waiting times in the demo database are SAMPLE data; web results link their source. Not medical advice. In an emergency call 112.</p>
 </footer>
 <script>
 "use strict";
@@ -86,11 +86,59 @@ if (tg) {
   for (const [k, v] of Object.entries(map)) if (v) r.setProperty(k, v);
 }
 
-const EXAMPLES = [
-  "Köpenick, knee pain for three weeks, GP referral without urgency code. Fastest orthopaedics appointment?",
-  "Friedrichshain, skin rash for two months, no referral. How do I see a dermatologist soon?",
-  "Mitte, my GP gave me an urgent referral (Dringlichkeitscode) for cardiology. What now?",
-];
+// UI language: Telegram's language_code, else the browser's; German or English. Answers follow the question.
+const LANG = /^de/i.test(((tg && tg.initDataUnsafe && tg.initDataUnsafe.user) || {}).language_code || navigator.language || "") ? "de" : "en";
+const T = {
+  en: {
+    intro: "Fastest route to a specialist appointment in Berlin for statutory-insurance patients, with the reason and the evidence for each step.",
+    qlabel: "Your situation",
+    question: "I live in Köpenick, have knee pain for three weeks and a referral from my GP without urgency code. How do I get an orthopaedics appointment fastest?",
+    examples: ["Köpenick, knee pain for three weeks, GP referral without urgency code. Fastest orthopaedics appointment?", "Friedrichshain, skin rash for two months, no referral. How do I see a dermatologist soon?", "Mitte, my GP gave me an urgent referral (Dringlichkeitscode) for cardiology. What now?"],
+    acute: '<h2>Acute or unsure?</h2><ul><li>Life-threatening: <a href="tel:112">call 112</a></li><li>Urgent outside practice hours: on-call doctor service <a href="tel:116117">116117</a> (<a class="ext" href="https://www.116117.de" target="_blank" rel="noopener">116117.de</a>)</li><li>Hospital emergency rooms treat emergencies.</li><li><a class="ext" href="https://www.kvberlin.de/fuer-patienten/aerztlicher-bereitschaftsdienst-116117/kv-notdienstpraxen" target="_blank" rel="noopener">KV Berlin on-call practices (Notdienstpraxen)</a></li></ul>',
+    foot: "Practices and waiting times in the demo database are SAMPLE data; web results link their source. Not medical advice. In an emergency call 112.",
+    find: "Find fastest route", speak: "Speak", speakLabel: "Speak your question", listening: "Listening… tap to stop", speechError: "Speech error: ",
+    mic: { "not-allowed": "Microphone blocked: allow it in the address bar", "service-not-allowed": "Speech service blocked in this browser", "network": "Speech service unreachable", "no-speech": "No speech heard, try again", "audio-capture": "No microphone found" },
+    read: "Read aloud", stop: "Stop reading", readAll: "Read all routes aloud", readRoute: (n) => "Read route " + n + " aloud",
+    about: (d) => "About " + d + " days.", practice: "Practice: ", phone: "Phone: ",
+    steps: { plan: "Planning", query: "Zetaris sources", web: "Web search", recall: "Memory (H-MEM)", answer: "Writing routes (Nemotron Ultra)", verify: "Verify" },
+    nQuestions: " questions", nQueries: " queries", skipped: "skipped", nPractices: " practices", nRecords: " records", nDrafted: " routes drafted", kept: " kept, ", dropped: " dropped",
+    noLocation: "location not shared", kmAway: " km away", noAddress: "address not found", noDistance: "distance unavailable",
+    noRoute: "No route could be backed by evidence for this question.", fastest: "Fastest routes",
+    expected: (d) => "Expected: about " + d + " days", why: "Why: ", raw: "Raw data", source: "Source", call: "Call ", route: "Route",
+    mapTitle: (n) => "Route to " + n + " by public transport", doctolib: "Search on Doctolib", tss: "Book via 116117",
+    note: "Note: ", removed: "Removed by the verifier", unnamed: "(unnamed route)", sampleMode: "SAMPLE MODE (recorded model replies) · ", calls: " Nemotron calls", error: "Error: ",
+    fields: { name: "Practice", specialty: "Specialty", district: "District", address: "Address", phone: "Phone", open_consultation: "Open consultation", accepts_new_patients: "New patients", days_to_appointment: "Days to appointment", channel: "Channel", observed_on: "Observed on", rule: "Rule", topic: "Topic", legal_basis: "Legal basis", applies_to: "Applies to", online_booking: "Online booking", sample: "Sample data", avg_wait: "Average wait (days)" },
+  },
+  de: {
+    intro: "Der schnellste Weg zum Facharzttermin in Berlin für gesetzlich Versicherte, mit Begründung und Belegen für jeden Schritt.",
+    qlabel: "Ihre Situation",
+    question: "Ich wohne in Köpenick, habe seit drei Wochen Knieschmerzen und eine Überweisung vom Hausarzt ohne Dringlichkeitscode. Wie bekomme ich am schnellsten einen Termin beim Orthopäden?",
+    examples: ["Köpenick, seit drei Wochen Knieschmerzen, Überweisung ohne Dringlichkeitscode. Schnellster Termin beim Orthopäden?", "Friedrichshain, seit zwei Monaten Hautausschlag, keine Überweisung. Wie komme ich bald zum Hautarzt?", "Mitte, mein Hausarzt hat mir eine dringende Überweisung (Dringlichkeitscode) zur Kardiologie gegeben. Was jetzt?"],
+    acute: '<h2>Akut oder unsicher?</h2><ul><li>Lebensgefahr: <a href="tel:112">112 anrufen</a></li><li>Dringend außerhalb der Sprechzeiten: ärztlicher Bereitschaftsdienst <a href="tel:116117">116117</a> (<a class="ext" href="https://www.116117.de" target="_blank" rel="noopener">116117.de</a>)</li><li>Notaufnahmen der Krankenhäuser behandeln Notfälle.</li><li><a class="ext" href="https://www.kvberlin.de/fuer-patienten/aerztlicher-bereitschaftsdienst-116117/kv-notdienstpraxen" target="_blank" rel="noopener">KV-Notdienstpraxen in Berlin</a></li></ul>',
+    foot: "Praxen und Wartezeiten in der Demo-Datenbank sind BEISPIELDATEN (SAMPLE); Web-Ergebnisse verlinken ihre Quelle. Keine medizinische Beratung. Im Notfall 112 anrufen.",
+    find: "Schnellsten Weg finden", speak: "Sprechen", speakLabel: "Frage einsprechen", listening: "Ich höre zu… tippen zum Beenden", speechError: "Spracherkennung: ",
+    mic: { "not-allowed": "Mikrofon blockiert: in der Adressleiste erlauben", "service-not-allowed": "Spracherkennung in diesem Browser blockiert", "network": "Spracherkennung nicht erreichbar", "no-speech": "Nichts gehört, bitte noch einmal", "audio-capture": "Kein Mikrofon gefunden" },
+    read: "Vorlesen", stop: "Vorlesen stoppen", readAll: "Alle Wege vorlesen", readRoute: (n) => "Weg " + n + " vorlesen",
+    about: (d) => "Etwa " + d + " Tage.", practice: "Praxis: ", phone: "Telefon: ",
+    steps: { plan: "Planung", query: "Zetaris-Quellen", web: "Websuche", recall: "Gedächtnis (H-MEM)", answer: "Wege schreiben (Nemotron Ultra)", verify: "Prüfung" },
+    nQuestions: " Fragen", nQueries: " Abfragen", skipped: "übersprungen", nPractices: " Praxen", nRecords: " Einträge", nDrafted: " Wege entworfen", kept: " behalten, ", dropped: " entfernt",
+    noLocation: "Standort nicht geteilt", kmAway: " km entfernt", noAddress: "Adresse nicht gefunden", noDistance: "Entfernung nicht verfügbar",
+    noRoute: "Für diese Frage ließ sich kein Weg mit Belegen stützen.", fastest: "Schnellste Wege",
+    expected: (d) => "Erwartet: etwa " + d + " Tage", why: "Warum: ", raw: "Rohdaten", source: "Quelle", call: "Anrufen ", route: "Route",
+    mapTitle: (n) => "Route zu " + n + " mit öffentlichen Verkehrsmitteln", doctolib: "Bei Doctolib suchen", tss: "Über 116117 buchen",
+    note: "Hinweis: ", removed: "Von der Prüfung entfernt", unnamed: "(Weg ohne Namen)", sampleMode: "BEISPIELMODUS (aufgezeichnete Modellantworten) · ", calls: " Nemotron-Aufrufe", error: "Fehler: ",
+    fields: { name: "Praxis", specialty: "Fachrichtung", district: "Bezirk", address: "Adresse", phone: "Telefon", open_consultation: "Offene Sprechstunde", accepts_new_patients: "Neue Patienten", days_to_appointment: "Tage bis zum Termin", channel: "Weg", observed_on: "Beobachtet am", rule: "Regel", topic: "Thema", legal_basis: "Rechtsgrundlage", applies_to: "Gilt für", online_booking: "Online-Buchung", sample: "Beispieldaten", avg_wait: "Mittlere Wartezeit (Tage)" },
+  },
+}[LANG];
+document.documentElement.lang = LANG;
+$("intro").textContent = T.intro;
+$("qlabel").textContent = T.qlabel;
+$("q").value = T.question;
+$("acute").innerHTML = T.acute; // fixed text from this file, never from a model or the network
+$("acute").setAttribute("aria-label", $("acute").querySelector("h2").textContent);
+$("foot").textContent = T.foot;
+$("fallback").textContent = T.find;
+const EXAMPLES = T.examples;
 for (const ex of EXAMPLES) { const c = el("button", ex.split(",")[0] + " …", "chip"); c.type = "button"; c.title = ex; c.onclick = () => { $("q").value = ex; }; $("chips").append(c); }
 
 function openLink(url) { if (inTelegram && /^https?:/.test(url)) tg.openLink(url); else window.open(url, "_blank", "noopener"); }
@@ -118,21 +166,15 @@ function mapSrc(address) {
 let lastQuestion = "";
 
 // Speech: Web Speech API only, started by the user, never auto-played.
-// Recognition follows the browser language; answers are written in English, so they are read in English.
-const SPEECH_LANG = /^de/i.test(navigator.language || "") ? "de-DE" : "en-US";
-const READ_LANG = "en-US";
+// Recognition follows the UI language; reading follows the language the answer was written in.
+const SPEECH_LANG = LANG === "de" ? "de-DE" : "en-US";
+let READ_LANG = "en-US";
 let speakingBtn = null;
 let utterances = []; // kept referenced: Chrome drops utterances that are garbage-collected mid-speech
-const MIC_ERRORS = {
-  "not-allowed": "Microphone blocked: allow it in the address bar",
-  "service-not-allowed": "Speech service blocked in this browser",
-  "network": "Speech service unreachable",
-  "no-speech": "No speech heard, try again",
-  "audio-capture": "No microphone found",
-};
+const MIC_ERRORS = T.mic;
 function pickVoice() {
   const voices = speechSynthesis.getVoices();
-  return voices.find((v) => v.lang === READ_LANG) || voices.find((v) => /^en/i.test(v.lang || "")) || null;
+  return voices.find((v) => v.lang === READ_LANG) || voices.find((v) => v.lang.slice(0, 2) === READ_LANG.slice(0, 2)) || null;
 }
 if ("speechSynthesis" in window) speechSynthesis.getVoices(); // starts loading the voice list early
 function speakText(text, onDone) {
@@ -153,33 +195,28 @@ function speakText(text, onDone) {
 
 function routeSpeech(x, p) {
   const parts = [x.route + "."];
-  if (x.expected_days !== null && x.expected_days !== undefined) parts.push("About " + x.expected_days + " days.");
+  if (x.expected_days !== null && x.expected_days !== undefined) parts.push(T.about(x.expected_days));
   if (x.why) parts.push(x.why);
-  if (p && p.name) parts.push("Practice: " + p.name + ".");
-  if (p && p.phone) parts.push("Phone: " + p.phone + ".");
+  if (p && p.name) parts.push(T.practice + p.name + ".");
+  if (p && p.phone) parts.push(T.phone + p.phone + ".");
   return parts.join(" ");
 }
-function stopReading() { if (!speakingBtn) return; speakingBtn.setAttribute("aria-pressed", "false"); speakingBtn.textContent = "Read aloud"; speakingBtn = null; }
+function stopReading() { if (!speakingBtn) return; speakingBtn.setAttribute("aria-pressed", "false"); speakingBtn.textContent = T.read; speakingBtn = null; }
 function readAloudButton(label, text) {
-  const b = el("button", "Read aloud", "act ghost"); b.type = "button";
+  const b = el("button", T.read, "act ghost"); b.type = "button";
   b.setAttribute("aria-label", label); b.setAttribute("aria-pressed", "false");
   if (!("speechSynthesis" in window)) { b.hidden = true; return b; }
   b.onclick = () => {
     const again = speakingBtn === b;
     speechSynthesis.cancel(); stopReading();
     if (again) return; // second press stops
-    speakingBtn = b; b.setAttribute("aria-pressed", "true"); b.textContent = "Stop reading";
+    speakingBtn = b; b.setAttribute("aria-pressed", "true"); b.textContent = T.stop;
     speakText(text(), () => { if (speakingBtn === b) stopReading(); });
   };
   return b;
 }
 // Evidence in plain words: where it comes from, and the fields that matter, labelled.
-const FIELD_LABELS = {
-  name: "Practice", specialty: "Specialty", district: "District", address: "Address", phone: "Phone",
-  open_consultation: "Open consultation", accepts_new_patients: "New patients", days_to_appointment: "Days to appointment",
-  channel: "Channel", observed_on: "Observed on", rule: "Rule", topic: "Topic", legal_basis: "Legal basis",
-  applies_to: "Applies to", online_booking: "Online booking", sample: "Sample data", avg_wait: "Average wait (days)",
-};
+const FIELD_LABELS = T.fields;
 function sourceName(ev) {
   if (ev.url) { try { return new URL(ev.url).host; } catch (e) { return "web page"; } }
   const tables = [...String(ev.sql || "").matchAll(/\b(?:FROM|JOIN)\s+([\w.]+)/gi)].map((m) => m[1]);
@@ -203,10 +240,10 @@ function practiceRow(x, result) {
 (function micButton() {
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SR) return; // unsupported: no button
-  const mic = el("button", "Speak", "act ghost mic"); mic.type = "button";
-  mic.setAttribute("aria-label", "Speak your question"); mic.setAttribute("aria-pressed", "false");
+  const mic = el("button", T.speak, "act ghost mic"); mic.type = "button";
+  mic.setAttribute("aria-label", T.speakLabel); mic.setAttribute("aria-pressed", "false");
   let rec = null;
-  const done = () => { rec = null; mic.setAttribute("aria-pressed", "false"); mic.classList.remove("listening"); mic.textContent = "Speak"; };
+  const done = () => { rec = null; mic.setAttribute("aria-pressed", "false"); mic.classList.remove("listening"); mic.textContent = T.speak; };
   mic.onclick = () => {
     if (rec) { rec.stop(); return; }
     rec = new SR(); rec.lang = SPEECH_LANG; rec.interimResults = true;
@@ -214,17 +251,17 @@ function practiceRow(x, result) {
     rec.onend = () => { if (rec) done(); };
     rec.onerror = (e) => {
       done();
-      mic.textContent = MIC_ERRORS[e.error] || "Speech error: " + e.error;
-      setTimeout(() => { if (!rec) mic.textContent = "Speak"; }, 4000);
+      mic.textContent = MIC_ERRORS[e.error] || T.speechError + e.error;
+      setTimeout(() => { if (!rec) mic.textContent = T.speak; }, 4000);
     };
     rec.start();
-    mic.setAttribute("aria-pressed", "true"); mic.classList.add("listening"); mic.textContent = "Listening… tap to stop";
+    mic.setAttribute("aria-pressed", "true"); mic.classList.add("listening"); mic.textContent = T.listening;
   };
   $("microw").append(mic);
 })();
 
 // Timeline: one row per agent step, marked running/done from the NDJSON stream.
-const STEPS = [["plan", "Planning"], ["query", "Zetaris sources"], ["web", "Web search"], ["recall", "Memory (H-MEM)"], ["answer", "Writing routes (Nemotron Ultra)"], ["verify", "Verify"]];
+const STEPS = ["plan", "query", "web", "recall", "answer", "verify"].map((k) => [k, T.steps[k]]);
 function resetTimeline() {
   const ul = $("timeline"); ul.replaceChildren(); ul.hidden = false;
   STEPS.forEach(([key, label], i) => { const li = el("li", undefined, i === 0 ? "run" : ""); li.dataset.step = key; li.append(el("span", undefined, "dot"), el("span", label), el("span", "", "muted")); ul.append(li); });
@@ -234,12 +271,12 @@ function markStep(step) {
   if (idx < 0) return;
   const li = items[idx], info = li.lastChild;
   li.className = step.error ? "fail" : "done";
-  if (step.step === "plan") info.textContent = (step.questions || []).length + " questions";
-  if (step.step === "query") info.textContent = (step.queries || []).filter((q) => !q.error).length + "/" + (step.queries || []).length + " queries";
-  if (step.step === "web") info.textContent = step.error ? "skipped" : (step.practices || 0) + " practices";
-  if (step.step === "recall") info.textContent = (step.records || 0) + " records";
-  if (step.step === "answer") info.textContent = (step.routes || 0) + " routes drafted";
-  if (step.step === "verify") info.textContent = (step.kept || 0) + " kept, " + (step.dropped || 0) + " dropped";
+  if (step.step === "plan") info.textContent = (step.questions || []).length + T.nQuestions;
+  if (step.step === "query") info.textContent = (step.queries || []).filter((q) => !q.error).length + "/" + (step.queries || []).length + T.nQueries;
+  if (step.step === "web") info.textContent = step.error ? T.skipped : (step.practices || 0) + T.nPractices;
+  if (step.step === "recall") info.textContent = (step.records || 0) + T.nRecords;
+  if (step.step === "answer") info.textContent = (step.routes || 0) + T.nDrafted;
+  if (step.step === "verify") info.textContent = (step.kept || 0) + T.kept + (step.dropped || 0) + T.dropped;
   for (let j = 0; j < idx; j++) if (!items[j].className) items[j].className = "done";
   if (items[idx + 1] && !items[idx + 1].className) items[idx + 1].className = "run";
 }
@@ -267,25 +304,26 @@ function km(a, b) { const R = 6371, d = (x) => x * Math.PI / 180, dl = d(b.lat -
 async function fillDistances(targets) {
   if (!targets.length) return;
   here = here || await getLocation();
-  if (!here) { targets.forEach(([, span]) => { span.textContent = "location not shared"; }); return; }
+  if (!here) { targets.forEach(([, span]) => { span.textContent = T.noLocation; }); return; }
   document.querySelectorAll("iframe[data-address]").forEach((f) => { f.src = mapSrc(f.dataset.address); });
   for (const [address, span] of targets) {
-    try { const p = await geocode(address); span.textContent = p ? km(here, p).toFixed(1) + " km away" : "address not found"; } catch { span.textContent = "distance unavailable"; }
+    try { const p = await geocode(address); span.textContent = p ? km(here, p).toFixed(1) + T.kmAway : T.noAddress; } catch { span.textContent = T.noDistance; }
     await sleep(1100); // Nominatim usage policy: at most one request per second
   }
 }
 
 function render(result) {
   const out = $("out"); out.replaceChildren();
-  if (!result.routes || !result.routes.length) out.append(el("p", "No route could be backed by evidence for this question.", "muted"));
-  else { const head = el("div", undefined, "rhead"); head.append(el("strong", "Fastest routes"), readAloudButton("Read all routes aloud", () => result.routes.map((r) => routeSpeech(r, practiceRow(r, result))).join(" "))); out.append(head); }
+  READ_LANG = result.language === "German" ? "de-DE" : "en-US";
+  if (!result.routes || !result.routes.length) out.append(el("p", T.noRoute, "muted"));
+  else { const head = el("div", undefined, "rhead"); head.append(el("strong", T.fastest), readAloudButton(T.readAll, () => result.routes.map((r) => routeSpeech(r, practiceRow(r, result))).join(" "))); out.append(head); }
   const geoTargets = [];
   result.routes.forEach((x, i) => {
     const card = el("div", undefined, "card");
     card.append(el("h3", (i + 1) + ". " + x.route));
-    if (x.expected_days !== null && x.expected_days !== undefined) card.append(el("div", "Expected: about " + x.expected_days + " days", "days"));
-    card.append(el("p", "Why: " + x.why));
-    card.append(readAloudButton("Read route " + (i + 1) + " aloud", () => routeSpeech(x, practiceRow(x, result))));
+    if (x.expected_days !== null && x.expected_days !== undefined) card.append(el("div", T.expected(x.expected_days), "days"));
+    card.append(el("p", T.why + x.why));
+    card.append(readAloudButton(T.readRoute(i + 1), () => routeSpeech(x, practiceRow(x, result))));
     const actions = el("div", undefined, "row");
     const seen = new Set(), maps = [];
     for (const id of x.evidence || []) {
@@ -294,21 +332,21 @@ function render(result) {
       const det = el("details"); det.append(el("summary", id + " · " + sourceName(ev)));
       det.append(factList(row));
       // Raw evidence stays one tap away for anyone who wants to check the exact query and row.
-      const raw = el("details", undefined, "raw"); raw.append(el("summary", "Raw data"), el("pre", ev.sql), el("pre", JSON.stringify(row, null, 1)));
+      const raw = el("details", undefined, "raw"); raw.append(el("summary", T.raw), el("pre", ev.sql), el("pre", JSON.stringify(row, null, 1)));
       det.append(raw);
       card.append(det);
-      if (ev.url && !seen.has(ev.url)) { seen.add(ev.url); const b = el("button", "Source", "act ghost"); b.type = "button"; b.onclick = () => openLink(ev.url); actions.append(b); }
-      if (row.phone && !seen.has("tel" + row.phone)) { seen.add("tel" + row.phone); const b = el("button", "Call " + row.phone, "act"); b.type = "button"; b.onclick = () => call(row.phone); actions.append(b); }
+      if (ev.url && !seen.has(ev.url)) { seen.add(ev.url); const b = el("button", T.source, "act ghost"); b.type = "button"; b.onclick = () => openLink(ev.url); actions.append(b); }
+      if (row.phone && !seen.has("tel" + row.phone)) { seen.add("tel" + row.phone); const b = el("button", T.call + row.phone, "act"); b.type = "button"; b.onclick = () => call(row.phone); actions.append(b); }
       if (row.address && !seen.has("adr" + row.address)) {
         seen.add("adr" + row.address);
-        const b = el("button", "Route", "act ghost"); b.type = "button";
+        const b = el("button", T.route, "act ghost"); b.type = "button";
         b.onclick = () => openLink("https://www.openstreetmap.org/directions?to=" + encodeURIComponent(row.address));
         const dist = el("span", "…", "muted");
         actions.append(b, dist); geoTargets.push([row.address, dist]);
         if (mapsKey && !maps.length) {
           const f = el("iframe", undefined, "map");
           f.dataset.address = row.address; f.src = mapSrc(row.address); f.loading = "lazy"; f.width = "100%"; f.height = "220";
-          f.title = "Route to " + (row.name || row.address) + " by public transport"; f.referrerPolicy = "no-referrer-when-downgrade";
+          f.title = T.mapTitle(row.name || row.address); f.referrerPolicy = "no-referrer-when-downgrade";
           maps.push(f);
         }
       }
@@ -317,20 +355,20 @@ function render(result) {
     maps.forEach((f) => card.append(f));
     const specialties = (x.evidence || []).map((id) => ((result.evidence[id] || {}).row || {}).specialty).join(" ");
     const book = el("div", undefined, "row");
-    book.append(extLink(doctolibUrl(specialties, x.route, lastQuestion), "Search on Doctolib"), extLink(TERMINSERVICE, "Book via 116117"));
+    book.append(extLink(doctolibUrl(specialties, x.route, lastQuestion), T.doctolib), extLink(TERMINSERVICE, T.tss));
     card.append(book);
     out.append(card);
   });
-  (result.caveats || []).forEach((c) => out.append(el("p", "Note: " + c, "muted")));
+  (result.caveats || []).forEach((c) => out.append(el("p", T.note + c, "muted")));
   if ((result.dropped || []).length) {
     const box = el("div", null, "card");
-    box.append(el("strong", "Removed by the verifier"));
+    box.append(el("strong", T.removed));
     const ul = el("ul");
-    result.dropped.forEach((d) => ul.append(el("li", (d.route || "(unnamed route)") + " — " + (d.note || d.reason || ""))));
+    result.dropped.forEach((d) => ul.append(el("li", (d.route || T.unnamed) + " — " + (d.note || d.reason || ""))));
     box.append(ul);
     out.append(box);
   }
-  out.append(el("p", (result.sample_mode ? "SAMPLE MODE (recorded model replies) · " : "") + "Run " + result.run_id + " · " + result.trace.source + " · web " + (result.trace.web || "off") + " · " + result.trace.memory + " · " + (result.model_calls || []).length + " Nemotron calls", "muted"));
+  out.append(el("p", (result.sample_mode ? T.sampleMode : "") + "Run " + result.run_id + " · " + result.trace.source + " · web " + (result.trace.web || "off") + " · " + result.trace.memory + " · " + (result.model_calls || []).length + T.calls, "muted"));
   fillDistances(geoTargets);
 }
 
@@ -356,18 +394,18 @@ async function ask() {
         const msg = JSON.parse(line);
         if (msg.step) markStep(msg.step);
         if (msg.result) { render(msg.result); if (inTelegram) tg.HapticFeedback.notificationOccurred("success"); }
-        if (msg.error) { $("out").replaceChildren(el("p", "Error: " + msg.error, "err")); if (inTelegram) tg.HapticFeedback.notificationOccurred("error"); }
+        if (msg.error) { $("out").replaceChildren(el("p", T.error + msg.error, "err")); if (inTelegram) tg.HapticFeedback.notificationOccurred("error"); }
       }
     }
   } catch (e) {
-    $("out").replaceChildren(el("p", "Error: " + e.message, "err"));
+    $("out").replaceChildren(el("p", T.error + e.message, "err"));
   } finally {
     busy = false;
     if (inTelegram) tg.MainButton.hideProgress(); else $("fallback").disabled = false;
   }
 }
 
-if (inTelegram) { tg.MainButton.setText("Find fastest route"); tg.MainButton.onClick(ask); tg.MainButton.show(); }
+if (inTelegram) { tg.MainButton.setText(T.find); tg.MainButton.onClick(ask); tg.MainButton.show(); }
 else { $("fallback").hidden = false; $("fallback").onclick = ask; }
 </script>
 </body>

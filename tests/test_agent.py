@@ -517,3 +517,9 @@ class LanguageTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             out = investigate("Ich wohne in Köpenick und habe Knieschmerzen", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=Down())
         self.assertIn("Die Websuche war", out["caveats"][-1])
+
+    def test_result_says_which_language_the_answer_is_in(self):
+        with tempfile.TemporaryDirectory() as d:
+            de = investigate("Ich habe Knieschmerzen und wohne in Köpenick", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+            en = investigate("knee pain, Köpenick", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        self.assertEqual((de["language"], en["language"]), ("German", "English"))

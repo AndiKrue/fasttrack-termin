@@ -217,6 +217,7 @@ def _run(question: str, llm, source, memory, search, on_step) -> dict:
         "trace": trace,
         "model_calls": getattr(llm, "calls", [])[first_call:],
         "sample_mode": sample,
+        "language": _language(question),  # the answer's language: read aloud with a matching voice
     }
 
 
