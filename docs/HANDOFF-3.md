@@ -9,9 +9,9 @@ Replaces the "until 6 Nov" rules of `HANDOFF-2.md`. The results call (6 Nov 2026
 | Branch | Head | State |
 |---|---|---|
 | `main` | `a63832a` | Judged state. Do not touch. |
-| `post-hackathon` | `4bc32ef` | **Live.** Specialty fix of 28 Oct on top of the October work. |
-| `review` | see `git log origin/review` | **25 commits ahead of `post-hackathon`, not deployed.** WO-FT-REVIEW-01 parts 1-5, the /ask draft and the improvements of 4 Dec (list in `docs/wo/CLOSEOUT-WO-FT-REVIEW-01.md`). 69 tests. |
-| `voice` | `45e63fb` | WO-FT-VOICE-01 part A (server speech via Nightshift). Phone acceptance never reported; not merged. Does not have the specialty fix. |
+| `post-hackathon` | `7ee9a0f` | **Live since 4 Dec.** `review` merged on the owner's go; app and bot rebuilt. |
+| `review` | `a37112e` | Merged into `post-hackathon` (`7ee9a0f`). WO-FT-REVIEW-01 parts 1-5, the /ask draft (off) and the improvements of 4 Dec (list in `docs/wo/CLOSEOUT-WO-FT-REVIEW-01.md`). 69 tests. |
+| `voice` | `a09477a` | WO-FT-VOICE-01 part A (server speech via Nightshift) plus the specialty fix. Phone acceptance never reported; not merged. |
 | `miniapp-ux` | `1fd52ca` | Its one commit is cherry-picked into `review`. |
 
 Never `git pull` one of these branches from another; each pulls its own `origin/<branch>`.
@@ -19,19 +19,20 @@ Never `git pull` one of these branches from another; each pulls its own `origin/
 ## Live stack (`docker compose`, from `post-hackathon`)
 
 - `fasttrack-termin-app-1` (127.0.0.1:8765), `fasttrack-termin-bot-1` (@FastTrackTerminBot), `fasttrack-termin-tunnel-1` (quick tunnel; the bot logs the current mini app URL as `[telegram] mini app: ...`).
-- App and bot were rebuilt on 4 Dec with `4bc32ef`; both run the specialty fix.
-- Test containers: `ft-voice-test` (voice image, 127.0.0.1:8766, `runs-voice/`) still runs; `ft-bot-test` and `ft-tunnel-test` are gone.
+- App and bot run `7ee9a0f` (rebuilt 4 Dec). Checked on 127.0.0.1:8765: English and German questions, answers in the question's language, no other-specialty rows.
+- **The public quick tunnel has been dead since 17 Nov 2026 14:03 UTC** (`cloudflared`: "Unauthorized: Tunnel not found", retrying ever since), so the mini app URL the bot announces does not load. Fix: `docker compose restart tunnel`, then `docker compose restart bot` (it sets the menu button to the new URL at start). A quick tunnel gets a new URL each time; a named Cloudflare tunnel would keep one.
+- Test containers: `ft-voice-test` (voice image with the specialty fix, 127.0.0.1:8766, `runs-voice/`) runs; `ft-bot-test` and `ft-tunnel-test` are gone, so the voice phone test needs a test tunnel and the test bot started again.
 - Review builds were tested as `ft-review-test` on **127.0.0.1:8767** (image `fasttrack-termin-review`, memory in `runs-review/`), removed after each check. Command: see "Test a review build" below.
 
 ## Decisions waiting for the owner
 
-1. **Deploy `review`.** The automatic merge into `post-hackathon` was refused by the permission check on 4 Dec, so it needs an explicit go.
+1. **Tunnel restart** (see above): the permission check refused it on 4 Dec, so it needs the owner or an explicit go.
 2. **Firecrawl:** the API answers `402 Payment Required` (out of credits). Every answer then carries the "web search was unavailable" caveat and names no real practices.
 3. **/ask protection:** option A, B or C in `docs/wo/WO-FT-ASK-01.md`; the code is in `review` and off by default (`FT_ASK_AUTH`).
 4. **Retention of stored questions:** proposal in the same document (30 days); not implemented.
 5. **Voice:** phone acceptance of part A, then whether it goes live; part B (bot voice messages) is open.
 
-## Deploy `review` (after the owner's go)
+## Deploy a branch into `post-hackathon` (as done for `review` on 4 Dec)
 
 ```sh
 cd /c/Tools/fasttrack-termin && git fetch && git checkout post-hackathon && git pull
