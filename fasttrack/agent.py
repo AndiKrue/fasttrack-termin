@@ -34,7 +34,7 @@ CHANNELS = _values("waits", "channel")
 REDRAFT = "\nThis query returned 0 rows:\n{sql}\nRelax the district or name filter (LIKE or IN); keep the specialty filter."
 # Seven rows: when no planned query reached the rules, all of them are read.
 RULES_QUESTION = "Which rules of the appointment system apply?"
-RULES_SQL = "SELECT rule_id, topic, rule, legal_basis FROM FT_RULES.rules"
+RULES_SQL = "SELECT rule_id, topic, rule, legal_basis, applies_to FROM FT_RULES.rules"
 
 PLANNER = (
     "You help statutory-insurance patients in Berlin reach a specialist appointment fast. "
@@ -56,7 +56,8 @@ SQL = (
     + ", ".join(f"'{v}'" for v in CHANNELS)
     + "; accepts_new_patients and online_booking "
     "are the strings 'yes' or 'no'; days_to_appointment is a number. Join waits to practices on practice_id. "
-    "Prefer simple filters (lower(specialty) = '...') over subqueries.\n"
+    "Prefer simple filters (lower(specialty) = '...') over subqueries. For waiting times select the rows "
+    "(practice name, district, channel, days_to_appointment), never AVG over several channels or practices.\n"
     "Which table answers what: rules, patient rights, 116117, the appointment service, referrals, urgency codes "
     "and open consultation duties -> FT_RULES.rules; practices by district or specialty -> FT_PRACTICES.practices; "
     "waiting days and booking channels -> FT_WAITS.waits joined to practices on practice_id.\n"
@@ -69,6 +70,9 @@ ANSWER = (
     "Recommend the fastest routes to a specialist appointment for this patient, best first. "
     "Use only the evidence rows given; cite them by id. Prefer real practices from web rows (they carry a url) "
     "over SAMPLE rows, and say plainly when a fact comes from sample data. "
+    "A rule applies only to the patients named in its applies_to: never base a route on a rule for urgent "
+    "referrals when the patient has no urgency code; say instead what would make it apply (for example asking the GP). "
+    "An expected_days value must be one practice's waiting time on one channel, never an average. "
     "Never give medical advice; in an emergency point to 112. "
     'Return {"routes": [{"route": "...", "expected_days": number or null, '
     '"why": "...", "evidence": ["E1", ...]}], "caveats": ["..."]}.'
