@@ -452,3 +452,35 @@ class TableWhitelistTests(unittest.TestCase):
               "WHERE p.practice_id IN (SELECT practice_id FROM ft_waits.waits)")
         self.assertEqual(check_sql(ok), ok)
         self.assertEqual(len(LocalSource().query(ok)), 12)
+
+
+class SourceCloseTests(unittest.TestCase):
+    """Each run opened a Lightning session and never closed it; a source opened by the run is closed."""
+
+    def test_opened_source_is_closed_even_when_the_run_fails(self):
+        from unittest import mock
+
+        from fasttrack import agent
+
+        closed = []
+
+        class Tracked(LocalSource):
+            def close(self):
+                closed.append(True)
+                super().close()
+
+        class Broken(FakeLLM):
+            def json(self, role, system, user, max_tokens=2048, think=None):
+                raise RuntimeError("model down")
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(agent, "open_source", Tracked):
+            investigate("knee, Köpenick", FakeLLM(), memory=LocalStore(Path(d) / "m.jsonl"), search=False)
+            with self.assertRaises(RuntimeError):
+                investigate("knee, Köpenick", Broken(), memory=LocalStore(Path(d) / "m.jsonl"), search=False)
+        self.assertEqual(closed, [True, True])
+
+    def test_given_source_stays_open(self):
+        source = LocalSource()
+        with tempfile.TemporaryDirectory() as d:
+            investigate("knee, Köpenick", FakeLLM(), source, LocalStore(Path(d) / "m.jsonl"), search=False)
+        self.assertEqual(source.query("SELECT count(*) AS n FROM FT_RULES.rules")[0]["n"], 7)

@@ -114,6 +114,9 @@ class LocalSource:
         names = [d[0] for d in cur.description]
         return [dict(zip(names, row)) for row in cur.fetchmany(MAX_ROWS)]
 
+    def close(self) -> None:
+        self.db.close()
+
 
 class ZetarisSource:
     """Zetaris Lightning over JDBC (port 10000) with the driver jar from the platform kit."""
@@ -138,6 +141,9 @@ class ZetarisSource:
             return [dict(zip(names, row)) for row in cur.fetchmany(MAX_ROWS)]
         finally:
             cur.close()
+
+    def close(self) -> None:
+        self.conn.close()
 
 
 def _jars(path: str) -> list[str]:

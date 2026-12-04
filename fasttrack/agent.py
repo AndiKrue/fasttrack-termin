@@ -95,8 +95,22 @@ REVISE = (
 
 
 def investigate(question: str, llm, source=None, memory=None, search=None, on_step=None) -> dict:
+    """One run. A source opened here is closed afterwards: each run opened a Lightning JDBC session
+    and never closed it, so sessions piled up on the server for as long as the app ran."""
+    if source is not None:
+        return _run(question, llm, source, memory, search, on_step)
+    source = LocalSource() if getattr(llm, "sample", False) else open_source()
+    try:
+        return _run(question, llm, source, memory, search, on_step)
+    finally:
+        try:
+            source.close()
+        except Exception as exc:  # closing never turns an answer into an error
+            print(f"[source] close failed: {type(exc).__name__}", flush=True)
+
+
+def _run(question: str, llm, source, memory, search, on_step) -> dict:
     sample = getattr(llm, "sample", False)  # recorded replies: local data only, nothing sent anywhere
-    source = source or (LocalSource() if sample else open_source())
     memory = memory or (LocalStore(SAMPLE_MEMORY) if sample else open_memory())
     if sample:
         search = False
