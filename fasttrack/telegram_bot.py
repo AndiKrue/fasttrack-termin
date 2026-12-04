@@ -274,6 +274,58 @@ def set_menu_button(tg: Telegram) -> None:
     print("[telegram] no tunnel hostname yet; menu button unchanged", flush=True)
 
 
+WATCH_EVERY_S = 600
+WATCH_FAILS = 3
+
+
+class Watchdog:
+    """Checks the public mini app every WATCH_EVERY_S seconds. The quick tunnel once died silently and
+    stayed dead for 17 days; now WATCH_FAILS failed checks in a row give one warning (log, and a
+    Telegram message to FT_ALERT_CHAT_ID when set) and recovery gives one more. When the tunnel comes
+    back under a new hostname, the menu button is pointed at it without restarting the bot."""
+
+    def __init__(self, tg: Telegram, chat: str | None = None, url_fn=None, get=None):
+        self.tg, self.chat = tg, chat
+        self.url_fn, self.get = url_fn or miniapp_url, get or httpx.get
+        self.fails, self.down, self.announced = 0, False, None
+
+    def check(self) -> None:
+        url = self.url_fn()
+        try:
+            ok = bool(url) and self.get(url.rsplit("/miniapp", 1)[0] + "/config", timeout=15).status_code == 200
+        except Exception:
+            ok = False
+        if ok:
+            if self.down:
+                self.say(f"FastTrack mini app is reachable again: {url}")
+            if self.announced and url != self.announced:
+                self.tg.call("setChatMenuButton", menu_button={"type": "web_app", "text": "FastTrack", "web_app": {"url": url}})
+                print(f"[telegram] mini app: {url}", flush=True)
+            self.fails, self.down, self.announced = 0, False, url
+            return
+        self.fails += 1
+        if self.fails >= WATCH_FAILS and not self.down:
+            self.down = True
+            self.say(f"FastTrack mini app unreachable ({self.fails} checks in a row): {url or 'no tunnel URL'}. "
+                     "Fix: docker compose restart tunnel (the menu button follows by itself).")
+
+    def say(self, text: str) -> None:
+        print(f"[watchdog] {text}", flush=True)
+        if self.chat:
+            try:
+                self.tg.call("sendMessage", chat_id=self.chat, text=text)
+            except Exception as exc:  # the warning is in the log either way
+                print(f"[watchdog] alert failed: {self.tg.redact(exc)}", flush=True)
+
+    def run(self) -> None:
+        while True:
+            try:
+                self.check()
+            except Exception as exc:  # the watchdog never stops the bot
+                print(f"[watchdog] {self.tg.redact(exc)}", flush=True)
+            time.sleep(WATCH_EVERY_S)
+
+
 def write_qr(tg: Telegram, path: str) -> str:
     link = f"https://t.me/{tg.call('getMe')['username']}"
     try:
@@ -303,6 +355,10 @@ def main(argv=None) -> None:
         set_menu_button(tg)
     except Exception as exc:  # the chat still works without the button
         print(f"[telegram] menu button: {tg.redact(exc)}", flush=True)
+    if os.environ.get("FT_MINIAPP_URL") or os.environ.get("FT_TUNNEL_METRICS"):
+        dog = Watchdog(tg, chat=os.environ.get("FT_ALERT_CHAT_ID") or None)
+        dog.announced = miniapp_url()
+        threading.Thread(target=dog.run, daemon=True).start()
     print(f"FastTrack bot polling as @{tg.call('getMe')['username']}", flush=True)
     bot.poll()
 
