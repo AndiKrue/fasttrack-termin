@@ -32,6 +32,7 @@ DISTRICTS = _values("practices", "district")
 TOPICS = _values("rules", "topic")
 CHANNELS = _values("waits", "channel")
 REDRAFT = "\nThis query returned 0 rows:\n{sql}\nRelax the district or name filter (LIKE or IN); keep the specialty filter."
+FIX = "\nThis query failed:\n{sql}\nError: {error}\nWrite one corrected single read-only SELECT (no semicolon, no second statement)."
 # Seven rows: when no planned query reached the rules, all of them are read.
 RULES_QUESTION = "Which rules of the appointment system apply?"
 RULES_SQL = "SELECT rule_id, topic, rule, legal_basis, applies_to FROM FT_RULES.rules"
@@ -80,7 +81,9 @@ ANSWER = (
 VERIFY = (
     "Check each route against the cited evidence rows. Keep a route only if every factual "
     "statement in it is supported by its cited rows, and drop a route whose rows are about a different "
-    "specialty than the patient needs. "
+    "specialty than the patient needs. A rule supports a route only for the patients in its applies_to: "
+    "drop a route that uses a rule for urgent referrals for a patient without an urgency code, unless the route "
+    "first gets that code (for example from the GP). "
     'Return {"keep": [indexes of supported routes], "notes": ["why a route was dropped"]}.'
 )
 REVISE = (
@@ -115,19 +118,26 @@ def investigate(question: str, llm, source=None, memory=None, search=None, on_st
 
         evidence, queries = {}, []
         for q, draft_sql in zip(questions, drafts):
-            attempts = []  # a query that found nothing, before its one redraft
+            attempts, sql, hint = [], None, ""  # a query that failed or found nothing gets one redraft
             try:
                 sql = canonical_sql(draft_sql.result())
                 rows = source.query(sql)
                 if not rows:
                     attempts.append({"sql": sql, "rows": 0})
-                    sql = canonical_sql(llm.json("sql", SQL, _for_specialty(q, specialty) + REDRAFT.format(sql=sql))["sql"])
+                    hint = REDRAFT.format(sql=sql)
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"[:300]
+                attempts.append({"sql": sql, "error": error})
+                hint = FIX.format(sql=sql, error=error)
+            if attempts:
+                try:
+                    sql = canonical_sql(llm.json("sql", SQL, _for_specialty(q, specialty) + hint)["sql"])
                     rows = source.query(sql)
-            except Exception as exc:  # a bad query is recorded, never fatal
-                queries.append({"question": q, "error": f"{type(exc).__name__}: {exc}"[:300], **({"attempts": attempts} if attempts else {})})
-                continue
+                except Exception as exc:  # a bad query is recorded, never fatal
+                    queries.append({"question": q, "sql": sql, "error": f"{type(exc).__name__}: {exc}"[:300], "evidence": [], "attempts": attempts})
+                    continue
             queries.append({"question": q, "sql": sql, "evidence": _cite(evidence, sql, rows), **({"attempts": attempts} if attempts else {})})
-        if not any("ft_rules." in x.get("sql", "").lower() and x["evidence"] for x in queries if "sql" in x):
+        if not any("ft_rules." in (x.get("sql") or "").lower() and x.get("evidence") for x in queries):
             # The planner left the rules out, but they decide most routes (116117, referral, open consultation).
             try:
                 queries.append({"question": RULES_QUESTION, "sql": RULES_SQL, "evidence": _cite(evidence, RULES_SQL, source.query(RULES_SQL)), "fixed": True})

@@ -57,8 +57,16 @@ with open(SEED / "practices.csv", encoding="utf-8", newline="") as _f:
 _LOOKUP.update({_fold(k): v for k, v in NICKNAMES.items()})
 
 
+# Nemotron Lightning sometimes writes the column list last: "FROM ... WHERE ... SELECT p.name, w.channel".
+_INVERTED = re.compile(r"^\s*(FROM\b.+?)\s+SELECT\s+((?:(?!\b(?:FROM|WHERE|JOIN)\b)[^;])+?)\s*;?\s*$", re.IGNORECASE | re.DOTALL)
+
+
 def canonical_sql(sql: str) -> str:
-    """Replace nickname literals with the stored value; a lower-case literal stays lower-case."""
+    """Put an inverted column list first, then replace nickname literals with the stored value
+    (a lower-case literal stays lower-case). The read-only guard still checks the result."""
+    inverted = _INVERTED.match(sql)
+    if inverted:
+        sql = f"SELECT {inverted.group(2)} {inverted.group(1)}"
 
     def swap(m):
         value = _LOOKUP.get(_fold(m.group(1).strip()))

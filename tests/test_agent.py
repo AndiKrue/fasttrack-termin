@@ -351,3 +351,66 @@ class RecallSpecialtyTests(unittest.TestCase):
         self.assertEqual((recall["records"], recall["other_specialty"]), (1, 1))
         self.assertIn("orthopaedics koepenick", seen[0])
         self.assertNotIn("ohrenschmerzen", seen[0])
+
+
+class FailedQueryTests(unittest.TestCase):
+    """A query the guard or the database rejects gets one corrected redraft, and the trace keeps the SQL."""
+
+    def run_with(self, second):
+        sql_users = []
+
+        class Bad(FakeLLM):
+            def json(self, role, system, user, max_tokens=2048, think=None):
+                if role == "sql" and "rules" not in user:
+                    sql_users.append(user)
+                    if "failed" in user:
+                        return {"sql": second}
+                    return {"sql": "SELECT p.practice_id FROM FT_PRACTICES.practices p; DROP TABLE x"}
+                return super().json(role, system, user, max_tokens)
+
+        with tempfile.TemporaryDirectory() as d:
+            out = investigate("knee, Köpenick", Bad(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        return sql_users, out["trace"]["steps"][1]["queries"][0]
+
+    def test_rejected_select_is_corrected_once(self):
+        users, q = self.run_with("SELECT p.practice_id FROM FT_PRACTICES.practices p WHERE p.district = 'Köpenick'")
+        self.assertEqual(len(users), 2)
+        self.assertIn("DROP TABLE x", users[1])
+        self.assertIn("only a single read-only SELECT", q["attempts"][0]["error"])
+        self.assertEqual(len(q["evidence"]), 3)  # P01, P04, P08: the nickname map turned Köpenick into Treptow-Köpenick
+
+    def test_second_failure_is_recorded_with_its_sql(self):
+        users, q = self.run_with("SELECT nope FROM FT_PRACTICES.practices")
+        self.assertEqual(len(users), 2)
+        self.assertEqual(q["sql"], "SELECT nope FROM FT_PRACTICES.practices")
+        self.assertIn("OperationalError", q["error"])
+        self.assertEqual(q["evidence"], [])
+
+
+class InvertedSqlTests(unittest.TestCase):
+    def test_column_list_written_last_is_moved_first(self):
+        from fasttrack.sources import canonical_sql
+
+        live = ("FROM FT_PRACTICES.practices p JOIN FT_WAITS.waits w ON p.practice_id = w.practice_id "
+                "WHERE lower(p.specialty) = 'orthopaedics' AND lower(p.district) = 'treptow-köpenick' "
+                "SELECT p.name, w.days_to_appointment, w.channel")  # as a live run on :8767 wrote it
+        fixed = canonical_sql(live)
+        self.assertTrue(fixed.startswith("SELECT p.name, w.days_to_appointment, w.channel FROM"))
+        self.assertEqual(len(LocalSource().query(fixed)), 2)
+        normal = "SELECT p.name FROM FT_PRACTICES.practices p WHERE p.name IN (SELECT name FROM FT_PRACTICES.practices)"
+        self.assertEqual(canonical_sql(normal), normal)
+
+    def test_search_query_falls_back_to_the_question(self):
+        from fasttrack.web import web_evidence
+
+        class Llm:
+            def json(self, role, system, user, max_tokens=2048, think=None):
+                return {}
+
+        class Search:
+            def search(self, q, limit=5):
+                self.q = q
+                return []
+
+        search = Search()
+        self.assertEqual(web_evidence("Kardiologe Pankow", Llm(), search), ("Kardiologe Pankow", []))
