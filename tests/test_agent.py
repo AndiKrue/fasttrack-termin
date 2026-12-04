@@ -414,3 +414,25 @@ class InvertedSqlTests(unittest.TestCase):
 
         search = Search()
         self.assertEqual(web_evidence("Kardiologe Pankow", Llm(), search), ("Kardiologe Pankow", []))
+
+
+class ProgressAndWebDownTests(unittest.TestCase):
+    def test_answer_step_comes_between_recall_and_verify(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = investigate("knee, Köpenick", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        steps = [s["step"] for s in out["trace"]["steps"]]
+        self.assertEqual(steps[steps.index("recall"):], ["recall", "answer", "verify"])
+        self.assertEqual(out["trace"]["steps"][steps.index("answer")]["routes"], 2)
+
+    def test_failed_web_search_is_a_caveat(self):
+        class Down:
+            name = "firecrawl-search"
+
+            def search(self, q, limit=5):
+                raise RuntimeError("402 Payment Required")
+
+        with tempfile.TemporaryDirectory() as d:
+            down = investigate("knee, Köpenick", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=Down())
+            off = investigate("knee, Köpenick", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        self.assertIn("Web search was unavailable", down["caveats"][-1])
+        self.assertEqual(off["caveats"], ["sample data"])  # web switched off on purpose: no warning

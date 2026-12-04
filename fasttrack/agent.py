@@ -169,6 +169,8 @@ def investigate(question: str, llm, source=None, memory=None, search=None, on_st
     prior = json.dumps(recalled, ensure_ascii=False)
     ask = f"Patient question: {question}\nEvidence rows: {rows_text}\nEarlier verified findings: {prior}"
     draft = llm.json("answer", ANSWER, ask, max_tokens=8192)
+    # the slowest step (Ultra, up to 90 s): its own row, so the clients do not show "verify" as stuck
+    _add(trace, notify, {"step": "answer", "routes": len([r for r in draft.get("routes", []) if isinstance(r, dict)])})
     routes, kept, dropped, notes = _verify(llm, draft, evidence, specialty, source)
     _add(trace, notify, {"step": "verify", "kept": len(kept), "dropped": len(routes) - len(kept), "notes": notes})
 
@@ -192,7 +194,7 @@ def investigate(question: str, llm, source=None, memory=None, search=None, on_st
     return {
         "run_id": run_id,
         "routes": kept,
-        "caveats": draft.get("caveats", []),
+        "caveats": [c for c in draft.get("caveats", []) if isinstance(c, str)] + ([WEB_DOWN] if _web_failed(trace) else []),
         "dropped": dropped,
         "verifier_notes": notes,
         "evidence": {e: evidence[e] for r in kept for e in r["evidence"]},
@@ -238,6 +240,16 @@ def _verify(llm, draft: dict, evidence: dict, specialty: str | None, source):
     for r in kept:  # the plain path from each claim back to its source
         r["why_trace"] = [{"eid": e, "sql_or_query": evidence[e]["sql"], "url": evidence[e].get("url")} for e in r["evidence"]]
     return routes, kept, dropped, notes
+
+
+WEB_DOWN = (
+    "Web search was unavailable for this answer, so it names no real practices: practices and waiting "
+    "times come only from the SAMPLE database. Check with 116117 or the practices directly."
+)
+
+
+def _web_failed(trace: dict) -> bool:
+    return any(s["step"] == "web" and s.get("error") for s in trace["steps"])
 
 
 def _cite(evidence: dict, sql: str, rows: list[dict]) -> list[str]:

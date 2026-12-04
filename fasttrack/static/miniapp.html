@@ -203,7 +203,7 @@ function practiceRow(x, result) {
 })();
 
 // Timeline: one row per agent step, marked running/done from the NDJSON stream.
-const STEPS = [["plan", "Planning"], ["query", "Zetaris sources"], ["web", "Web search"], ["recall", "Memory (H-MEM)"], ["verify", "Verify"]];
+const STEPS = [["plan", "Planning"], ["query", "Zetaris sources"], ["web", "Web search"], ["recall", "Memory (H-MEM)"], ["answer", "Writing routes (Nemotron Ultra)"], ["verify", "Verify"]];
 function resetTimeline() {
   const ul = $("timeline"); ul.replaceChildren(); ul.hidden = false;
   STEPS.forEach(([key, label], i) => { const li = el("li", undefined, i === 0 ? "run" : ""); li.dataset.step = key; li.append(el("span", undefined, "dot"), el("span", label), el("span", "", "muted")); ul.append(li); });
@@ -217,6 +217,7 @@ function markStep(step) {
   if (step.step === "query") info.textContent = (step.queries || []).filter((q) => !q.error).length + "/" + (step.queries || []).length + " queries";
   if (step.step === "web") info.textContent = step.error ? "skipped" : (step.practices || 0) + " practices";
   if (step.step === "recall") info.textContent = (step.records || 0) + " records";
+  if (step.step === "answer") info.textContent = (step.routes || 0) + " routes drafted";
   if (step.step === "verify") info.textContent = (step.kept || 0) + " kept, " + (step.dropped || 0) + " dropped";
   for (let j = 0; j < idx; j++) if (!items[j].className) items[j].className = "done";
   if (items[idx + 1] && !items[idx + 1].className) items[idx + 1].className = "run";

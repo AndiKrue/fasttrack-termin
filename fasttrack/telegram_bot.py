@@ -35,6 +35,7 @@ STEPS = [
     ("query", "Querying Zetaris"),
     ("web", "Web search (Firecrawl)"),
     ("recall", "Memory (H-MEM)"),
+    ("answer", "Writing routes (Nemotron Ultra)"),
     ("verify", "Verifying"),
 ]
 
@@ -88,6 +89,8 @@ def describe(step: dict) -> str:
         return f"{step.get('practices', 0)} practices"
     if kind == "recall":
         return f"{step.get('records', 0)} records"
+    if kind == "answer":
+        return f"{step.get('routes', 0)} routes drafted"
     if kind == "verify":
         return f"kept {step.get('kept', 0)}, dropped {step.get('dropped', 0)}"
     return ""

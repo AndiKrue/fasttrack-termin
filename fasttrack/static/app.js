@@ -15,6 +15,7 @@ const STEPS = [
   ["query", "Querying Zetaris (3 sources)"],
   ["web", "Searching the web (Firecrawl)"],
   ["recall", "Recalling memory (Meterless H-MEM)"],
+  ["answer", "Writing the routes (Nemotron Ultra)"],
   ["verify", "Verifying every claim"],
 ];
 
@@ -170,6 +171,7 @@ function stepDetail(s) {
     }
     case "web": return s.error ? `web search failed: ${s.error}` : `"${s.query}" → ${s.practices} practices with source links`;
     case "recall": return `${s.records} earlier verified findings`;
+    case "answer": return `${s.routes} routes drafted, each citing its evidence`;
     case "verify": return `${s.kept} routes kept, ${s.dropped} dropped`;
     default: return "";
   }
