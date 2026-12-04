@@ -46,6 +46,18 @@ FALLBACK = os.environ.get("FT_MODEL_FALLBACK", _DEFAULT["fallback"])
 NO_THINK = {"planner", "sql", "verifier"}
 
 
+RETRY_STATUS = {429, 502, 503, 504}
+RETRY_MAX_S = 10.0
+
+
+def _retry_after(r) -> float:
+    """The server's Retry-After in seconds (at most RETRY_MAX_S), else 2 s."""
+    try:
+        return min(max(float(r.headers.get("retry-after", "2")), 0.0), RETRY_MAX_S)
+    except ValueError:
+        return 2.0
+
+
 class Nemotron:
     def __init__(self, key: str | None = None, timeout: float = 120):
         if NIGHTSHIFT:
@@ -93,6 +105,11 @@ class Nemotron:
             provider, model = "nvidia-api", _NVIDIA["fallback" if last_try else role]
             r = self.backup.post("/chat/completions", json={**body, "model": model}, headers=self.backup_headers)
             print(f"[nemotron] {role} {model} via {provider} (Nightshift fallback) -> {r.status_code} in {time.monotonic() - started:.1f}s", flush=True)
+        if r.status_code in RETRY_STATUS:  # a rate limit or a passing gateway error: one more try
+            time.sleep(_retry_after(r))
+            client, headers = (self.backup, self.backup_headers) if provider == "nvidia-api" and self.backup is not None else (self.http, self.headers)
+            r = client.post("/chat/completions", json={**body, "model": model}, headers=headers)
+            print(f"[nemotron] {role} {model} via {provider} (retry) -> {r.status_code} in {time.monotonic() - started:.1f}s", flush=True)
         r.raise_for_status()
         data = r.json()
         usage = data.get("usage") or {}

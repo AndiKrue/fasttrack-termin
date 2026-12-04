@@ -93,3 +93,43 @@ class NightshiftFallbackTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetryTest(unittest.TestCase):
+    """Grok finding 12: one rate limit or gateway error no longer fails the whole answer."""
+
+    def run_with(self, replies):
+        seen = []
+
+        def nvidia(request):
+            seen.append(request)
+            return replies.pop(0)
+
+        env = {**NO_KEYS, "NVIDIA_API_KEY": "nv-k"}
+        try:
+            with mock.patch.dict(os.environ, env):
+                mod = importlib.reload(llm)
+                bot = mod.Nemotron()
+                bot.http = httpx.Client(base_url=mod.BASE, transport=httpx.MockTransport(nvidia))
+                with mock.patch.object(mod.time, "sleep") as sleep:
+                    try:
+                        result = bot.json("sql", "s", "u")
+                    except httpx.HTTPStatusError as exc:
+                        result = exc.response.status_code
+                return result, len(seen), sleep
+        finally:
+            importlib.reload(llm)
+
+    def test_429_is_retried_once_after_retry_after(self):
+        ok = httpx.Response(200, json={"choices": [{"message": {"content": '{"ok": 1}'}, "finish_reason": "stop"}]})
+        result, calls, sleep = self.run_with([httpx.Response(429, headers={"Retry-After": "3"}), ok])
+        self.assertEqual((result, calls), ({"ok": 1}, 2))
+        sleep.assert_called_once_with(3.0)
+
+    def test_second_failure_is_final(self):
+        result, calls, _ = self.run_with([httpx.Response(503), httpx.Response(503)])
+        self.assertEqual((result, calls), (503, 2))
+
+    def test_client_error_is_not_retried(self):
+        result, calls, _ = self.run_with([httpx.Response(400)])
+        self.assertEqual((result, calls), (400, 1))
