@@ -81,9 +81,10 @@ ANSWER = (
 VERIFY = (
     "Check each route against the cited evidence rows. Keep a route only if every factual "
     "statement in it is supported by its cited rows, and drop a route whose rows are about a different "
-    "specialty than the patient needs. A rule supports a route only for the patients in its applies_to: "
-    "drop a route that uses a rule for urgent referrals for a patient without an urgency code, unless the route "
-    "first gets that code (for example from the GP). "
+    "specialty than the patient needs. A rule supports a route only for the patients in its applies_to. "
+    "For a patient without an urgency code: drop a route that promises the urgent-referral deadline as if it "
+    "applied already; keep a route whose first step is asking the GP for the urgency code or an urgent "
+    "arrangement, because the rule then applies. "
     'Return {"keep": [indexes of supported routes], "notes": ["why a route was dropped"]}.'
 )
 REVISE = (
