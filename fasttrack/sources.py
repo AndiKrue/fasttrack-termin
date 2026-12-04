@@ -25,6 +25,9 @@ FT_WAITS.waits(observation_id, practice_id, channel, days_to_appointment, observ
 """
 MAX_ROWS = 200
 _SELECT = re.compile(r"^\s*select\b", re.IGNORECASE)
+# Every name after FROM or JOIN (a subquery's "(" is not a name) must be one of the three tables.
+_TABLE = re.compile(r"\b(?:from|join)\s+([A-Za-z_][\w.\"`]*)", re.IGNORECASE)
+_ALLOWED = {f"{schema}.{table}".lower() for schema, table in TABLES.items()}
 _FORBIDDEN = re.compile(r"\b(insert|update|delete|drop|create|alter|attach|pragma|grant)\b|;", re.IGNORECASE)
 
 
@@ -80,10 +83,13 @@ def canonical_sql(sql: str) -> str:
 
 
 def check_sql(sql: str) -> str:
-    """Read-only guard: exactly one SELECT, no statement separator, no DDL/DML."""
+    """Read-only guard: exactly one SELECT, no statement separator, no DDL/DML, and only our three tables."""
     sql = sql.strip().rstrip(";").strip()
     if not _SELECT.match(sql) or _FORBIDDEN.search(sql):
         raise ValueError("only a single read-only SELECT is allowed")
+    tables = {t.lower() for t in _TABLE.findall(sql)}
+    if not tables or not tables <= _ALLOWED:
+        raise ValueError(f"only the tables {', '.join(sorted(_ALLOWED))} may be queried")
     return sql
 
 

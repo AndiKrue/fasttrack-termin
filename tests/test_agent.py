@@ -436,3 +436,19 @@ class ProgressAndWebDownTests(unittest.TestCase):
             off = investigate("knee, Köpenick", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
         self.assertIn("Web search was unavailable", down["caveats"][-1])
         self.assertEqual(off["caveats"], ["sample data"])  # web switched off on purpose: no warning
+
+
+class TableWhitelistTests(unittest.TestCase):
+    """Grok finding 11: the model's SELECT may read only the three FastTrack tables."""
+
+    def test_other_tables_are_refused(self):
+        for bad in ["SELECT name FROM sqlite_master", "SELECT * FROM FT_RULES.rules r JOIN main.secrets s ON 1=1",
+                    "SELECT 1", "SELECT * FROM (SELECT name FROM sqlite_master) x"]:
+            with self.assertRaises(ValueError, msg=bad):
+                check_sql(bad)
+
+    def test_our_tables_joins_and_subqueries_pass(self):
+        ok = ("SELECT p.name FROM FT_PRACTICES.practices p JOIN FT_WAITS.waits w ON p.practice_id = w.practice_id "
+              "WHERE p.practice_id IN (SELECT practice_id FROM ft_waits.waits)")
+        self.assertEqual(check_sql(ok), ok)
+        self.assertEqual(len(LocalSource().query(ok)), 12)
