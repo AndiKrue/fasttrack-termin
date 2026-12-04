@@ -85,3 +85,36 @@ class BotTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GermanBotTests(unittest.TestCase):
+    """German users get German bot texts; checklist and routes follow the question's language."""
+
+    def setUp(self):
+        self.client = FakeClient()
+        self.bot = Bot(Telegram(TOKEN, self.client), llm=None, ask=fake_ask)
+
+    def test_start_in_german_for_a_german_telegram(self):
+        with mock.patch.dict(os.environ, {"FT_MINIAPP_URL": "https://x.trycloudflare.com/miniapp"}):
+            self.bot.handle({"message": {"text": "/start", "chat": {"id": 7}, "from": {"language_code": "de"}}})
+        params = self.client.calls[0][1]
+        self.assertIn("Überweisung", params["text"])
+        self.assertEqual(params["reply_markup"]["inline_keyboard"][0][0]["text"], "FastTrack-App öffnen")
+
+    def test_german_question_gets_german_checklist_and_routes(self):
+        def ask(question, llm, on_step=None):
+            result = fake_ask(question, llm, on_step)
+            return {**result, "language": "German"}
+
+        self.bot.ask = ask
+        self.bot.handle({"message": {"text": "Ich wohne in Köpenick und habe Knieschmerzen", "chat": {"id": 7}}}).join(5)
+        texts = [p.get("text", "") for _, p in self.client.calls]
+        self.assertIn("Ich arbeite an Ihrer Frage", texts[0])
+        self.assertTrue(any("Prüfung" in t and "1 behalten, 0 entfernt" in t for t in texts))
+        self.assertTrue(any("Erwartet: etwa 0 Tage" in t and "Telefon: +49 30 123" in t for t in texts))
+
+    def test_english_question_stays_english(self):
+        self.bot.handle({"message": {"text": "knee pain, Köpenick", "chat": {"id": 7}, "from": {"language_code": "de"}}}).join(5)
+        texts = [p.get("text", "") for _, p in self.client.calls]
+        self.assertIn("Working on your question", texts[0])
+        self.assertTrue(any("Expected: about 0 days" in t for t in texts))

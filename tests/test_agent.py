@@ -162,13 +162,13 @@ class ParallelTests(unittest.TestCase):
         class Slow(FakeLLM):
             def json(self, role, system, user, max_tokens=2048, think=None):
                 if role == "sql":
-                    time.sleep(0.3)
+                    time.sleep(1.0)
                 return super().json(role, system, user, max_tokens)
 
         with tempfile.TemporaryDirectory() as d:
             started = time.monotonic()
             investigate("knee, Köpenick", Slow(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
-            self.assertLess(time.monotonic() - started, 0.55)  # two 0.3 s drafts overlap
+            self.assertLess(time.monotonic() - started, 1.8)  # two 1 s drafts overlap; one after the other takes 2 s
 
 
 class SpecialtyTests(unittest.TestCase):
@@ -206,3 +206,320 @@ class SpecialtyTests(unittest.TestCase):
     def test_cardiology_rows_are_kept(self):
         _, out = self.run_case("cardiology")
         self.assertEqual([r["route"] for r in out["routes"]], ["Phone the practice"])
+
+
+class CatalogueTests(unittest.TestCase):
+    """WO-FT-REVIEW-01 part 1: exact values, nicknames, one redraft when a query finds nothing."""
+
+    def test_nickname_finds_the_borough(self):
+        from fasttrack.sources import canonical_sql
+
+        sql = "SELECT practice_id FROM FT_PRACTICES.practices WHERE district = 'Köpenick' AND specialty = 'orthopaedics'"
+        self.assertEqual(LocalSource().query(sql), [])
+        self.assertEqual(LocalSource().query(canonical_sql(sql)), [{"practice_id": "P01"}])
+        self.assertIn("lower(specialty) = 'ent'", canonical_sql("... lower(specialty) = 'hno'"))
+        spelled = "SELECT practice_id FROM FT_PRACTICES.practices p WHERE lower(p.district) = 'treptow-koepenick' AND specialty = 'orthopaedics'"
+        self.assertIn("'treptow-köpenick'", canonical_sql(spelled))  # as a live run wrote it
+        self.assertEqual(LocalSource().query(canonical_sql(spelled)), [{"practice_id": "P01"}])
+        self.assertEqual(canonical_sql("district = 'Mitte'"), "district = 'Mitte'")
+
+    def test_prompt_lists_the_stored_values(self):
+        from fasttrack.agent import SQL
+
+        for value in ("'Treptow-Köpenick'", "'Friedrichshain-Kreuzberg'", "'ENT'", "'gynaecology'", "'appointment service'", "'GP referral'"):
+            self.assertIn(value, SQL)
+
+    def test_empty_select_is_redrafted_once(self):
+        sql_users = []
+
+        class Empty(FakeLLM):
+            def json(self, role, system, user, max_tokens=2048, think=None):
+                if role == "sql" and "rules" not in user:
+                    sql_users.append(user)
+                    if "0 rows" in user:
+                        return {"sql": "SELECT p.practice_id, p.name FROM FT_PRACTICES.practices p WHERE p.district LIKE '%Köpenick%' AND p.specialty = 'orthopaedics'"}
+                    return {"sql": "SELECT p.practice_id, p.name FROM FT_PRACTICES.practices p WHERE p.district = 'Koepenick-Süd'"}
+                return super().json(role, system, user, max_tokens)
+
+        with tempfile.TemporaryDirectory() as d:
+            out = investigate("knee, Köpenick", Empty(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        self.assertEqual(len(sql_users), 2)
+        q = out["trace"]["steps"][1]["queries"][0]
+        self.assertEqual(q["attempts"][0]["rows"], 0)
+        self.assertIn("LIKE", q["sql"])
+        self.assertEqual(out["evidence"]["E1"]["row"]["practice_id"], "P01")
+
+
+class RulesTests(unittest.TestCase):
+    """WO-FT-REVIEW-01 part 2: every run reads the rules, even when the planner forgets them."""
+
+    class PracticesOnly(FakeLLM):
+        def json(self, role, system, user, max_tokens=2048, think=None):
+            if role == "planner":
+                return {"questions": ["orthopaedics practices in Treptow-Köpenick"]}
+            if role == "answer":
+                return {"routes": [{"route": "Appointment service", "expected_days": None, "why": "x", "evidence": ["E3"]}]}
+            return super().json(role, system, user, max_tokens)
+
+    def test_rules_query_is_added(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = investigate("knee, Köpenick", self.PracticesOnly(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        queries = out["trace"]["steps"][1]["queries"]
+        self.assertTrue(queries[-1]["fixed"])
+        self.assertEqual(len(queries[-1]["evidence"]), 7)
+        self.assertIn("rule_id", out["evidence"]["E3"]["row"])  # two practice rows, then the rules
+
+    def test_planned_rules_query_is_not_repeated(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = investigate("knee, Köpenick", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        self.assertFalse(any(q.get("fixed") for q in out["trace"]["steps"][1]["queries"]))
+
+    def test_sql_prompt_says_which_table_answers_what(self):
+        from fasttrack.agent import SQL
+
+        self.assertIn("116117", SQL)
+        self.assertIn("-> FT_RULES.rules", SQL)
+
+
+class RevisionTests(unittest.TestCase):
+    """WO-FT-REVIEW-01 part 3: one rewrite when the verifier keeps nothing, never otherwise."""
+
+    class Counting(FakeLLM):
+        def __init__(self, verdicts):
+            self.verdicts, self.answers, self.answer_users = list(verdicts), 0, []
+
+        def json(self, role, system, user, max_tokens=2048, think=None):
+            if role == "answer":
+                self.answers += 1
+                self.answer_users.append(user)
+            if role == "verifier":
+                return self.verdicts.pop(0)
+            return super().json(role, system, user, max_tokens)
+
+    def run_with(self, *verdicts):
+        llm = self.Counting(verdicts)
+        with tempfile.TemporaryDirectory() as d:
+            out = investigate("knee, Köpenick", llm, LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        return llm, out
+
+    def test_nothing_kept_gets_one_revision(self):
+        llm, out = self.run_with({"keep": [], "notes": ["over-claims", "no row"]}, {"keep": [0]})
+        self.assertEqual(llm.answers, 2)
+        self.assertIn("over-claims", llm.answer_users[1])
+        self.assertEqual([r["route"] for r in out["routes"]], ["Open consultation"])
+        steps = [s["step"] for s in out["trace"]["steps"]]
+        self.assertEqual(steps[-3:], ["verify", "revise", "verify"])
+        self.assertTrue(out["dropped"][-1]["revision"])
+
+    def test_second_empty_verdict_is_final(self):
+        llm, out = self.run_with({"keep": []}, {"keep": []})
+        self.assertEqual(llm.answers, 2)
+        self.assertEqual(out["routes"], [])
+
+    def test_kept_route_means_no_revision(self):
+        llm, out = self.run_with({"keep": [0]})
+        self.assertEqual(llm.answers, 1)
+        self.assertNotIn("revise", [s["step"] for s in out["trace"]["steps"]])
+
+
+class RecallSpecialtyTests(unittest.TestCase):
+    """Recall is a weak hash match: a knee question must not get an ENT memory as an earlier finding."""
+
+    def test_other_specialty_memories_are_left_out(self):
+        class Memory:
+            name = "fake"
+
+            def recall(self, query, limit=5):
+                return [{"content": "ich wohne in friedrichshain, hno-termin wegen ohrenschmerzen -> offene sprechstunde"},
+                        {"content": "i live in koepenick, knee pain -> open consultation at sample practice orthopaedics koepenick"}]
+
+            def remember(self, record):
+                pass
+
+        seen = []
+
+        class Llm(FakeLLM):
+            def json(self, role, system, user, max_tokens=2048, think=None):
+                if role == "planner":
+                    return {**super().json(role, system, user), "specialty": "orthopaedics"}
+                if role == "answer":
+                    seen.append(user)
+                return super().json(role, system, user, max_tokens)
+
+        out = investigate("knee, Köpenick", Llm(), LocalSource(), Memory(), search=False)
+        recall = next(s for s in out["trace"]["steps"] if s["step"] == "recall")
+        self.assertEqual((recall["records"], recall["other_specialty"]), (1, 1))
+        self.assertIn("orthopaedics koepenick", seen[0])
+        self.assertNotIn("ohrenschmerzen", seen[0])
+
+
+class FailedQueryTests(unittest.TestCase):
+    """A query the guard or the database rejects gets one corrected redraft, and the trace keeps the SQL."""
+
+    def run_with(self, second):
+        sql_users = []
+
+        class Bad(FakeLLM):
+            def json(self, role, system, user, max_tokens=2048, think=None):
+                if role == "sql" and "rules" not in user:
+                    sql_users.append(user)
+                    if "failed" in user:
+                        return {"sql": second}
+                    return {"sql": "SELECT p.practice_id FROM FT_PRACTICES.practices p; DROP TABLE x"}
+                return super().json(role, system, user, max_tokens)
+
+        with tempfile.TemporaryDirectory() as d:
+            out = investigate("knee, Köpenick", Bad(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        return sql_users, out["trace"]["steps"][1]["queries"][0]
+
+    def test_rejected_select_is_corrected_once(self):
+        users, q = self.run_with("SELECT p.practice_id FROM FT_PRACTICES.practices p WHERE p.district = 'Köpenick'")
+        self.assertEqual(len(users), 2)
+        self.assertIn("DROP TABLE x", users[1])
+        self.assertIn("only a single read-only SELECT", q["attempts"][0]["error"])
+        self.assertEqual(len(q["evidence"]), 3)  # P01, P04, P08: the nickname map turned Köpenick into Treptow-Köpenick
+
+    def test_second_failure_is_recorded_with_its_sql(self):
+        users, q = self.run_with("SELECT nope FROM FT_PRACTICES.practices")
+        self.assertEqual(len(users), 2)
+        self.assertEqual(q["sql"], "SELECT nope FROM FT_PRACTICES.practices")
+        self.assertIn("OperationalError", q["error"])
+        self.assertEqual(q["evidence"], [])
+
+
+class InvertedSqlTests(unittest.TestCase):
+    def test_column_list_written_last_is_moved_first(self):
+        from fasttrack.sources import canonical_sql
+
+        live = ("FROM FT_PRACTICES.practices p JOIN FT_WAITS.waits w ON p.practice_id = w.practice_id "
+                "WHERE lower(p.specialty) = 'orthopaedics' AND lower(p.district) = 'treptow-köpenick' "
+                "SELECT p.name, w.days_to_appointment, w.channel")  # as a live run on :8767 wrote it
+        fixed = canonical_sql(live)
+        self.assertTrue(fixed.startswith("SELECT p.name, w.days_to_appointment, w.channel FROM"))
+        self.assertEqual(len(LocalSource().query(fixed)), 2)
+        normal = "SELECT p.name FROM FT_PRACTICES.practices p WHERE p.name IN (SELECT name FROM FT_PRACTICES.practices)"
+        self.assertEqual(canonical_sql(normal), normal)
+
+    def test_search_query_falls_back_to_the_question(self):
+        from fasttrack.web import web_evidence
+
+        class Llm:
+            def json(self, role, system, user, max_tokens=2048, think=None):
+                return {}
+
+        class Search:
+            def search(self, q, limit=5):
+                self.q = q
+                return []
+
+        search = Search()
+        self.assertEqual(web_evidence("Kardiologe Pankow", Llm(), search), ("Kardiologe Pankow", []))
+
+
+class ProgressAndWebDownTests(unittest.TestCase):
+    def test_answer_step_comes_between_recall_and_verify(self):
+        with tempfile.TemporaryDirectory() as d:
+            out = investigate("knee, Köpenick", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        steps = [s["step"] for s in out["trace"]["steps"]]
+        self.assertEqual(steps[steps.index("recall"):], ["recall", "answer", "verify"])
+        self.assertEqual(out["trace"]["steps"][steps.index("answer")]["routes"], 2)
+
+    def test_failed_web_search_is_a_caveat(self):
+        class Down:
+            name = "firecrawl-search"
+
+            def search(self, q, limit=5):
+                raise RuntimeError("402 Payment Required")
+
+        with tempfile.TemporaryDirectory() as d:
+            down = investigate("knee, Köpenick", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=Down())
+            off = investigate("knee, Köpenick", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        self.assertIn("Web search was unavailable", down["caveats"][-1])
+        self.assertEqual(off["caveats"], ["sample data"])  # web switched off on purpose: no warning
+
+
+class TableWhitelistTests(unittest.TestCase):
+    """Grok finding 11: the model's SELECT may read only the three FastTrack tables."""
+
+    def test_other_tables_are_refused(self):
+        for bad in ["SELECT name FROM sqlite_master", "SELECT * FROM FT_RULES.rules r JOIN main.secrets s ON 1=1",
+                    "SELECT 1", "SELECT * FROM (SELECT name FROM sqlite_master) x"]:
+            with self.assertRaises(ValueError, msg=bad):
+                check_sql(bad)
+
+    def test_our_tables_joins_and_subqueries_pass(self):
+        ok = ("SELECT p.name FROM FT_PRACTICES.practices p JOIN FT_WAITS.waits w ON p.practice_id = w.practice_id "
+              "WHERE p.practice_id IN (SELECT practice_id FROM ft_waits.waits)")
+        self.assertEqual(check_sql(ok), ok)
+        self.assertEqual(len(LocalSource().query(ok)), 12)
+
+
+class SourceCloseTests(unittest.TestCase):
+    """Each run opened a Lightning session and never closed it; a source opened by the run is closed."""
+
+    def test_opened_source_is_closed_even_when_the_run_fails(self):
+        from unittest import mock
+
+        from fasttrack import agent
+
+        closed = []
+
+        class Tracked(LocalSource):
+            def close(self):
+                closed.append(True)
+                super().close()
+
+        class Broken(FakeLLM):
+            def json(self, role, system, user, max_tokens=2048, think=None):
+                raise RuntimeError("model down")
+
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(agent, "open_source", Tracked):
+            investigate("knee, Köpenick", FakeLLM(), memory=LocalStore(Path(d) / "m.jsonl"), search=False)
+            with self.assertRaises(RuntimeError):
+                investigate("knee, Köpenick", Broken(), memory=LocalStore(Path(d) / "m.jsonl"), search=False)
+        self.assertEqual(closed, [True, True])
+
+    def test_given_source_stays_open(self):
+        source = LocalSource()
+        with tempfile.TemporaryDirectory() as d:
+            investigate("knee, Köpenick", FakeLLM(), source, LocalStore(Path(d) / "m.jsonl"), search=False)
+        self.assertEqual(source.query("SELECT count(*) AS n FROM FT_RULES.rules")[0]["n"], 7)
+
+
+class LanguageTests(unittest.TestCase):
+    def test_answer_language_follows_the_question(self):
+        from fasttrack.agent import _language
+
+        self.assertEqual(_language("Ich wohne in Köpenick und habe Knieschmerzen. Wie bekomme ich einen Termin?"), "German")
+        self.assertEqual(_language("I live in Köpenick and my Überweisung has no urgency code. How fast can I get in?"), "English")
+        self.assertEqual(_language("Pankow cardiology, referral without urgency code"), "English")
+
+    def test_the_answer_request_names_the_language(self):
+        seen = []
+
+        class Llm(FakeLLM):
+            def json(self, role, system, user, max_tokens=2048, think=None):
+                if role == "answer":
+                    seen.append(user)
+                return super().json(role, system, user, max_tokens)
+
+        with tempfile.TemporaryDirectory() as d:
+            investigate("Ich habe Knieschmerzen und wohne in Köpenick", Llm(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        self.assertIn("Answer language: German", seen[0])
+
+    def test_web_down_caveat_follows_the_language(self):
+        class Down:
+            name = "firecrawl-search"
+
+            def search(self, q, limit=5):
+                raise RuntimeError("402 Payment Required")
+
+        with tempfile.TemporaryDirectory() as d:
+            out = investigate("Ich wohne in Köpenick und habe Knieschmerzen", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=Down())
+        self.assertIn("Die Websuche war", out["caveats"][-1])
+
+    def test_result_says_which_language_the_answer_is_in(self):
+        with tempfile.TemporaryDirectory() as d:
+            de = investigate("Ich habe Knieschmerzen und wohne in Köpenick", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+            en = investigate("knee pain, Köpenick", FakeLLM(), LocalSource(), LocalStore(Path(d) / "m.jsonl"), search=False)
+        self.assertEqual((de["language"], en["language"]), ("German", "English"))

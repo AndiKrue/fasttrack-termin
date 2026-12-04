@@ -86,7 +86,7 @@ def web_evidence(question: str, llm, search) -> tuple[str, list[dict]]:
         "sql",
         'Write one German web search query that finds statutory-insurance specialist practices for this patient (specialty, Berlin district, "offene Sprechstunde" or "neue Patienten"). Return {"query": "..."}.',
         question,
-    )["query"]
+    ).get("query") or question  # a reply without the key still searches, with the patient's words
     pages = [{**p, "text": p["text"][:MAX_CHARS]} for p in search.search(query, limit=MAX_PAGES)[:MAX_PAGES]]
     if not pages:
         return query, []
